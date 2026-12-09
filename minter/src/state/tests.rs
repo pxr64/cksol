@@ -28,12 +28,6 @@ use ic_stable_structures::Storable;
 use proptest::prelude::*;
 use std::borrow::Cow;
 
-impl State {
-    pub(crate) fn deposit_cursors_mut(&mut self) -> &mut DepositCursors {
-        &mut self.deposit_cursors
-    }
-}
-
 proptest! {
     #[test]
     fn event_minicbor_roundtrip(event in arb_event()) {
@@ -1138,6 +1132,10 @@ mod state_from_init_args {
                 balance: 0,
                 supported_spl_tokens: BTreeMap::new(),
                 operating_balance: super::operating_balance::OperatingBalance::default(),
+                spl_deposits: SplDeposits::default(),
+                spl_deposit_consolidation_fee:
+                    crate::constants::DEFAULT_SPL_DEPOSIT_CONSOLIDATION_FEE,
+                pending_deposit_spl_request_guards: BTreeSet::new(),
             }
         );
     }

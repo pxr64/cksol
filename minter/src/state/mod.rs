@@ -16,7 +16,7 @@ use crate::{
     utils::insertion_ordered_map::InsertionOrderedMap,
 };
 use candid::Principal;
-use cksol_types::{DepositSolId, TxFinalizedStatus, WithdrawSolStatus};
+use cksol_types::{DepositSolId, DepositSplId, TxFinalizedStatus, WithdrawSolStatus};
 use cksol_types_internal::SolanaNetwork;
 use cksol_types_internal::{Ed25519KeyName, InitArgs, UpgradeArgs};
 use ic_canister_runtime::Runtime;
@@ -44,6 +44,7 @@ pub mod event;
 mod nonce_pool;
 pub mod operating_balance;
 mod spl;
+mod spl_deposits;
 pub mod sweep;
 mod watchlist;
 
@@ -53,6 +54,12 @@ pub use deposits::{
     SweepRecoveryError, SweepSettlementError, Sweeps, SweptDeposit, Transfer, UnreadableOutcome,
 };
 pub use nonce_pool::{DurableNoncePool, NoncePoolError, NonceRead};
+pub use spl::SupportedSplToken;
+pub use spl_deposits::{
+    InFlightSplDeposit, MintedSplSweep, PendingSplMint, QuarantinedSplDeposit, QueuedSplDeposit,
+    SPL_SWEEP_TRANSACTION_FEE, SettledSplSweep, SplDeposits, SplQuarantineCause, SplSweep,
+    SplSweepRecoveryError, SplSweeps, SubmittedSplSweep, SweptSplDeposit,
+};
 pub use watchlist::{
     MAX_WATCHED_ADDRESSES, WATCH_WINDOW, WatchedAddress, Watchlist, WatchlistFull,
 };
@@ -96,6 +103,10 @@ where
 pub(crate) struct DepositCursors {
     pub(crate) finalize: QueueCursor<Signature>,
     pub(crate) mint: QueueCursor<DepositSolId>,
+    pub(crate) spl_sweep: QueueCursor<cksol_types::DepositSplId>,
+    pub(crate) spl_finalize: QueueCursor<Signature>,
+    pub(crate) spl_failed: QueueCursor<Signature>,
+    pub(crate) spl_mint: QueueCursor<cksol_types::DepositSplId>,
 }
 
 /// State of the minter.
@@ -144,6 +155,9 @@ pub struct State {
     balance: Lamport,
     supported_spl_tokens: BTreeMap<Address, spl::SupportedSplToken>,
     operating_balance: operating_balance::OperatingBalance,
+    spl_deposits: SplDeposits,
+    spl_deposit_consolidation_fee: u128,
+    pending_deposit_spl_request_guards: BTreeSet<(Account, Address)>,
 }
 
 impl State {
@@ -238,6 +252,70 @@ impl State {
         )
     }
 
+    pub(crate) fn deposit_cursors_mut(&mut self) -> &mut DepositCursors {
+        &mut self.deposit_cursors
+    }
+
+    pub fn spl_deposits(&self) -> &SplDeposits {
+        &self.spl_deposits
+    }
+
+    pub(crate) fn pending_spl_mints_with_cursor(
+        &mut self,
+    ) -> (
+        &BTreeMap<cksol_types::DepositSplId, PendingSplMint>,
+        &mut QueueCursor<cksol_types::DepositSplId>,
+    ) {
+        (
+            self.spl_deposits.pending_mints(),
+            &mut self.deposit_cursors.spl_mint,
+        )
+    }
+
+    pub(crate) fn finalized_spl_sweeps_with_cursor(
+        &mut self,
+    ) -> (&SplSweeps, &mut QueueCursor<Signature>) {
+        (
+            self.spl_deposits.finalized(),
+            &mut self.deposit_cursors.spl_finalize,
+        )
+    }
+
+    pub(crate) fn failed_spl_sweeps_with_cursor(
+        &mut self,
+    ) -> (&SplSweeps, &mut QueueCursor<Signature>) {
+        (
+            self.spl_deposits.failed(),
+            &mut self.deposit_cursors.spl_failed,
+        )
+    }
+
+    pub(crate) fn queued_spl_deposits_with_cursor(
+        &mut self,
+    ) -> (
+        &BTreeMap<cksol_types::DepositSplId, QueuedSplDeposit>,
+        &mut QueueCursor<cksol_types::DepositSplId>,
+    ) {
+        (
+            self.spl_deposits.queued(),
+            &mut self.deposit_cursors.spl_sweep,
+        )
+    }
+
+    pub fn spl_deposit_consolidation_fee(&self) -> u128 {
+        self.spl_deposit_consolidation_fee
+    }
+
+    pub fn deposit_spl_required_cycles(&self) -> u128 {
+        self.spl_deposit_consolidation_fee
+            .checked_add(crate::constants::GET_ACCOUNT_INFO_CYCLES)
+            .expect("BUG: SPL deposit cycle budget overflow")
+    }
+
+    pub fn pending_deposit_spl_request_guards_mut(&mut self) -> &mut BTreeSet<(Account, Address)> {
+        &mut self.pending_deposit_spl_request_guards
+    }
+
     pub fn watchlist(&self) -> &Watchlist {
         self.deposits.watchlist()
     }
@@ -285,6 +363,11 @@ impl State {
             });
         match transaction {
             MinterTransaction::SweepDeposit { .. } => self.deposits.drop_swept(signature),
+            MinterTransaction::SweepSplDeposit { .. } => {
+                // A proven expiry spent nothing, so the entire reservation returns.
+                let sweep = self.spl_deposits.drop_swept(signature);
+                self.return_spl_sweep_cost(sweep.reserved_lamports);
+            }
             MinterTransaction::Withdrawal { .. } => {
                 panic!("BUG: durable-nonce withdrawal transaction {signature} cannot expire")
             }
@@ -429,6 +512,7 @@ impl State {
             add_spl_tokens,
             update_spl_tokens,
             operating_balance_refill,
+            spl_deposit_consolidation_fee,
         }: UpgradeArgs,
     ) -> Result<(), InvalidStateError> {
         if let Some(sol_rpc_canister_id) = sol_rpc_canister_id {
@@ -461,6 +545,9 @@ impl State {
         if let Some(config) = operating_balance_refill {
             self.operating_balance.set_config(config);
         }
+        if let Some(fee) = spl_deposit_consolidation_fee {
+            self.spl_deposit_consolidation_fee = u128::from(fee);
+        }
         self.validate()
     }
 
@@ -492,6 +579,28 @@ impl State {
             )),
             None => Ok(()),
         }
+    }
+
+    fn process_queued_spl_deposit(
+        &mut self,
+        deposit_id: cksol_types::DepositSplId,
+        deposit: QueuedSplDeposit,
+        queued_at: u64,
+    ) {
+        debug_assert_eq!(
+            deposit.address,
+            crate::address::associated_token_address(
+                &account_address(
+                    self.minter_public_key.as_ref().expect(
+                        "BUG: an SPL deposit was queued before the minter public key was recorded"
+                    ),
+                    &deposit.account,
+                ),
+                &deposit.mint,
+            ),
+            "Attempted to queue SPL deposit {deposit_id} with an unexpected source ATA",
+        );
+        self.spl_deposits.queue(deposit_id, deposit, queued_at);
     }
 
     fn process_queued_deposit(
@@ -553,6 +662,121 @@ impl State {
 
     fn process_quarantined_sweep(&mut self, signature: &Signature) {
         self.deposits.quarantine_sweep(signature);
+    }
+
+    /// Funds available for SPL fees, excluding ckSOL backing and the main account's rent.
+    pub fn spl_sweep_allowance(&self) -> Lamport {
+        let operating_sol = self.operating_balance.balance();
+        let spendable_main_sol = self.balance.saturating_sub(RENT_EXEMPTION_THRESHOLD);
+        operating_sol.min(spendable_main_sol)
+    }
+
+    pub fn covers_spl_sweep(&self, sweep: &SplSweep) -> bool {
+        self.spl_sweep_allowance() >= SPL_SWEEP_TRANSACTION_FEE
+            && self.spl_deposits.queued().get(&sweep.deposit_id()) == Some(sweep.deposit())
+    }
+
+    fn sweep_spl_deposit(
+        &mut self,
+        signature: &Signature,
+        deposit_id: DepositSplId,
+        message: &VersionedMessage,
+        signers: &[Signer],
+    ) {
+        assert!(
+            !self.submitted_transactions.contains_key(signature),
+            "Attempted to submit transaction with signature {signature:?} twice"
+        );
+        assert!(
+            self.spl_sweep_allowance() >= SPL_SWEEP_TRANSACTION_FEE,
+            "Attempted to submit an unfunded SPL sweep"
+        );
+        let master_key = self
+            .minter_public_key
+            .as_ref()
+            .expect("BUG: an SPL sweep was submitted before the minter public key was recorded");
+        self.spl_deposits.sweep(
+            deposit_id,
+            message,
+            signers,
+            &self.supported_spl_tokens,
+            master_key,
+            signature,
+            SPL_SWEEP_TRANSACTION_FEE,
+        );
+        self.reserve_spl_sweep_cost();
+    }
+
+    /// Withholds the cost of an SPL sweep from both spendable balances until its outcome
+    /// is settled.
+    fn reserve_spl_sweep_cost(&mut self) {
+        let reserved = SPL_SWEEP_TRANSACTION_FEE;
+        self.balance = self
+            .balance
+            .checked_sub(reserved)
+            .expect("BUG: insufficient minter balance for an SPL sweep");
+        self.operating_balance.reserve(reserved);
+    }
+
+    /// Returns the given part of a reservation to both spendable balances.
+    fn return_spl_sweep_cost(&mut self, returned: Lamport) {
+        let balance = self
+            .balance
+            .checked_add(returned)
+            .expect("BUG: main SOL balance overflow while releasing an SPL reservation");
+        self.operating_balance.release(returned);
+        self.balance = balance;
+    }
+
+    fn process_credited_spl_sweep(
+        &mut self,
+        signature: &Signature,
+        lamports_spent: Lamport,
+        deposit_id: DepositSplId,
+        amount_to_mint: u64,
+        timestamp: u64,
+    ) {
+        let sweep = self
+            .spl_deposits
+            .finalized()
+            .get(signature)
+            .unwrap_or_else(|| {
+                panic!("Attempted to credit SPL sweep {signature} that is not finalized")
+            });
+        let unspent = unspent_spl_sweep_cost(sweep, lamports_spent);
+        self.spl_deposits
+            .credit_sweep(signature, deposit_id, amount_to_mint, timestamp);
+        self.return_spl_sweep_cost(unspent);
+    }
+
+    /// Settles the validated cost of an SPL sweep whose failure was observed before.
+    fn process_failed_spl_sweep(&mut self, signature: &Signature, lamports_spent: Lamport) {
+        let sweep = self
+            .spl_deposits
+            .failed()
+            .get(signature)
+            .unwrap_or_else(|| {
+                panic!("Attempted to settle SPL sweep {signature} whose failure was not recorded")
+            });
+        let unspent = unspent_spl_sweep_cost(sweep, lamports_spent);
+        self.spl_deposits.drop_failed(signature);
+        self.return_spl_sweep_cost(unspent);
+    }
+
+    fn process_quarantined_spl_sweep(&mut self, signature: &Signature) {
+        self.spl_deposits.quarantine_sweep(signature);
+    }
+
+    fn process_minted_swept_spl_deposit(
+        &mut self,
+        deposit_id: DepositSplId,
+        mint_block_index: &LedgerMintIndex,
+    ) {
+        self.spl_deposits.mint(deposit_id, *mint_block_index);
+    }
+
+    fn process_quarantined_pending_spl_mint(&mut self, deposit_id: DepositSplId) {
+        self.spl_deposits.quarantine_pending_mint(deposit_id);
     }
 
     pub fn withdrawal_status(&self, block_index: u64) -> WithdrawSolStatus {
@@ -654,6 +878,15 @@ impl State {
             "Attempted to submit already failed transaction {signature:?}"
         );
         let submitted_transaction = match purpose {
+            TransactionPurpose::SweepSplDeposit {
+                deposit_id,
+                block_height,
+            } => {
+                self.sweep_spl_deposit(signature, *deposit_id, transaction, signers);
+                MinterTransaction::SweepSplDeposit {
+                    block_height: *block_height,
+                }
+            }
             TransactionPurpose::Withdrawal { burn_indices } => self.send_nonce_withdrawal(
                 signature,
                 transaction.clone(),
@@ -842,6 +1075,9 @@ impl State {
             });
         match transaction {
             MinterTransaction::SweepDeposit { .. } => self.deposits.finalize_swept(signature),
+            MinterTransaction::SweepSplDeposit { .. } => {
+                self.spl_deposits.finalize_swept(signature)
+            }
             MinterTransaction::Withdrawal { nonce_account, .. } => {
                 self.nonce_pool.free(&nonce_account)
             }
@@ -870,6 +1106,8 @@ impl State {
             });
         match &transaction {
             MinterTransaction::SweepDeposit { .. } => self.deposits.drop_swept(signature),
+            // The cost of a failed SPL sweep is unknown here. `FailedSplSweep` settles it.
+            MinterTransaction::SweepSplDeposit { .. } => self.spl_deposits.fail_swept(signature),
             MinterTransaction::Withdrawal { nonce_account, .. } => {
                 self.nonce_pool.free(nonce_account)
             }
@@ -992,6 +1230,9 @@ impl TryFrom<InitArgs> for State {
             balance: 0,
             supported_spl_tokens: BTreeMap::new(),
             operating_balance: operating_balance::OperatingBalance::default(),
+            spl_deposits: SplDeposits::default(),
+            spl_deposit_consolidation_fee: crate::constants::DEFAULT_SPL_DEPOSIT_CONSOLIDATION_FEE,
+            pending_deposit_spl_request_guards: BTreeSet::new(),
         };
         state.validate()?;
         Ok(state)
@@ -1109,11 +1350,17 @@ pub enum TaskType {
     WithdrawalProcessing,
     ScanWatchedAddresses,
     OperatingRefill,
+    SweepSplDeposits,
+    MintSpl,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MinterTransaction {
     SweepDeposit {
+        /// The block height of the block whose blockhash the transaction uses.
+        block_height: BlockHeight,
+    },
+    SweepSplDeposit {
         /// The block height of the block whose blockhash the transaction uses.
         block_height: BlockHeight,
     },
@@ -1128,4 +1375,12 @@ pub enum MinterTransaction {
         /// The time, in nanoseconds since the epoch, at which the transaction was recorded as submitted.
         submitted_at: u64,
     },
+}
+
+/// The part of the reservation of a sweep that its actual cost leaves unspent.
+fn unspent_spl_sweep_cost(sweep: &SubmittedSplSweep, lamports_spent: Lamport) -> Lamport {
+    sweep
+        .reserved_lamports
+        .checked_sub(lamports_spent)
+        .expect("Attempted to settle an SPL sweep above its reserved cost")
 }
