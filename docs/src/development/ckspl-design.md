@@ -264,7 +264,7 @@ The initialization and upgrade code enforces these constraints. An upgrade that 
 3. **Token program**: only the classic SPL Token program is accepted.
 4. **Symbol**: 1 to 20 printable ASCII bytes, with no leading or trailing spaces. Interior spaces are allowed; control characters are rejected.
 5. **Ledger IDs**: not the anonymous or management principal, and not already in use by another token, the ckSOL ledger or the SOL RPC canister.
-6. **Refill settings**: when enabled, `0 < low_water_mark < target`.
+6. **Refill settings**: when enabled, `low_water_mark > 0` and `target - low_water_mark >= 1_000_000` lamports. This minimum gap avoids burns below the ledger minimum; a smaller top-up balance can still be burned in full.
 
 `withdrawal_fee_token` has no constraint; zero is allowed.
 
@@ -280,7 +280,16 @@ The minter's main SOL account pays for deposit sweeps. An operating-balance coun
 
 Operators fund the ckSOL top-up account returned by `get_operating_balance`, the minter's `0xbeef` subaccount. Automatic refill burns from that account, reducing the amount of ckSOL that must be backed while leaving SOL at the main address. The operating balance is credited only after the burn succeeds or is deduplicated.
 
-Refills default to enabled, a low-water mark of 10,000,000 lamports and a target of 100,000,000. A new refill starts below the low-water mark and is capped by available top-up ckSOL. Its intent is recorded before the ledger call. Retries keep the same amount, memo and timestamp. Definitive first-attempt failures clear it; uncertain outcomes that cannot be retried safely are quarantined. Disabling refills does not discard a pending intent.
+Refills default to enabled, a low-water mark of 10,000,000 lamports and a target of 100,000,000. A new refill starts below the low-water mark and is capped by available top-up ckSOL. Its intent is recorded before the ledger call. Retries keep the same amount, memo and timestamp. Definitive ledger rejections and uncertain outcomes that cannot be retried safely are quarantined. Disabling refills does not discard a pending intent.
+
+**Quarantined refill recovery**
+
+1. When `operating_refill_quarantined` is non-zero, read the pending refill's `refill_id`, `amount` and `created_at_time`.
+2. Check the ckSOL ledger history, including archived blocks. Look for a burn from the minter's `0xbeef` top-up subaccount. Match the memo `OperatingRefill { refill_id }`, amount and creation time.
+3. Confirm whether the burn succeeded. If the result is still unknown, keep the refill quarantined.
+4. Prepare a corrective upgrade with recovery code. A configuration change alone cannot resolve the refill.
+5. If the burn succeeded, complete the refill with its ledger block index. Credit the operating balance exactly once. If the burn did not happen, fail the refill without crediting the operating balance.
+6. Apply the upgrade and check that the pending refill is cleared. Until it is cleared, all new refills are blocked. SPL sweeps can only use the remaining operating balance and stop when it is too low.
 
 SPL withdrawal fee surplus credits operating funds after the actual transaction fee and excess rent. A cost above the service fee debits operating funds; any uncovered amount becomes an operating shortfall. Later operating credits repair that shortfall first. This does not remove the main-balance settlement limit in section 3.2.4.
 
@@ -299,20 +308,19 @@ Existing event tags and payload encodings stay unchanged. The following tags are
 | 20 | `QuarantinedPendingSplMint` | 0: `deposit_id` |
 | 21 | `RequestedOperatingRefill` | 0: `refill_id`; 1: `amount`; 2: `created_at_time` |
 | 22 | `CompletedOperatingRefill` | 0: `refill_id`; 1: `burn_block_index` |
-| 23 | `FailedOperatingRefill` | 0: `refill_id`; 1: `reason` |
-| 24 | `QuarantinedOperatingRefill` | 0: `refill_id` |
-| 25 | `AcceptedSplWithdrawalRequest` | 0: request, defined below |
-| 26 | `FailedSplWithdrawalRequest` | 0: `cksol_burn_block_index`; 1: `to`; 2: `reimbursed_amount` |
-| 27 | `CreatedSplWithdrawalTransaction` | 0: `cksol_burn_block_index`; 1: `nonce_account`; 2: `nonce_value` |
-| 28 | `SucceededSplWithdrawalTransaction` | 0: `signature`; 1: `lamports_spent`; 2: `rent_spent` |
-| 29 | `FailedSplWithdrawalTransaction` | 0: `signature`; 1: `lamports_spent` |
-| 30 | `QueuedSplCkSolRefund` | 0: `cksol_burn_block_index`; 1: `kind`; 2: `to`; 3: `amount`; 4: `created_at_time` |
-| 31 | `ReimbursedSplCkSol` | 0: `cksol_burn_block_index`; 1: `kind`; 2: `mint_block_index` |
-| 32 | `QuarantinedSplCkSolRefund` | 0: `cksol_burn_block_index`; 1: `kind` |
-| 33 | `ReimbursedSplWithdrawal` | 0: `cksol_burn_block_index`; 1: `mint_block_index` |
-| 34 | `QuarantinedSplWithdrawalReimbursement` | 0: `cksol_burn_block_index` |
-| 35 | `FailedSplSweep` | 0: `signature`; 1: `lamports_spent` |
-| 36 | `HaltedSplWithdrawals` | 0: `signature`; 1: `rent_spent`; 2: `rent_reserve` |
+| 23 | `QuarantinedOperatingRefill` | 0: `refill_id` |
+| 24 | `AcceptedSplWithdrawalRequest` | 0: request, defined below |
+| 25 | `FailedSplWithdrawalRequest` | 0: `cksol_burn_block_index`; 1: `to`; 2: `reimbursed_amount` |
+| 26 | `CreatedSplWithdrawalTransaction` | 0: `cksol_burn_block_index`; 1: `nonce_account`; 2: `nonce_value` |
+| 27 | `SucceededSplWithdrawalTransaction` | 0: `signature`; 1: `lamports_spent`; 2: `rent_spent` |
+| 28 | `FailedSplWithdrawalTransaction` | 0: `signature`; 1: `lamports_spent` |
+| 29 | `QueuedSplCkSolRefund` | 0: `cksol_burn_block_index`; 1: `kind`; 2: `to`; 3: `amount`; 4: `created_at_time` |
+| 30 | `ReimbursedSplCkSol` | 0: `cksol_burn_block_index`; 1: `kind`; 2: `mint_block_index` |
+| 31 | `QuarantinedSplCkSolRefund` | 0: `cksol_burn_block_index`; 1: `kind` |
+| 32 | `ReimbursedSplWithdrawal` | 0: `cksol_burn_block_index`; 1: `mint_block_index` |
+| 33 | `QuarantinedSplWithdrawalReimbursement` | 0: `cksol_burn_block_index` |
+| 34 | `FailedSplSweep` | 0: `signature`; 1: `lamports_spent` |
+| 35 | `HaltedSplWithdrawals` | 0: `signature`; 1: `rent_spent`; 2: `rent_reserve` |
 
 The accepted request contains 0: `terms`, 1: `cksol_burn_block_index`, and 2: `ckspl_burn_block_index`. Its captured terms are:
 
@@ -356,7 +364,7 @@ New upgrade fields follow existing indices 0–7:
 
 `SplTokenUpdate` identifies the mint at index 0. Its optional settings are 1: `minimum_deposit_amount`, 2: `deposit_fee`, 3: `deposits_paused`, and 4: `withdrawal_fee_token`. Each setting is optional: amount settings use `opt nat64`, and the pause uses `opt bool`.
 
-`OperatingRefillConfig` uses 0: `enabled` (`bool`), 1: `low_water_mark` (`nat64`), and 2: `target` (`nat64`). When enabled, `0 < low_water_mark < target` is required. Omitted upgrade fields preserve their values. These indices are distinct from Candid's field-name hashes. Payload types and codecs are defined in `minter/src/state/event.rs` and `libs/types-internal/src/lib.rs`.
+`OperatingRefillConfig` uses 0: `enabled` (`bool`), 1: `low_water_mark` (`nat64`), and 2: `target` (`nat64`). When enabled, `low_water_mark > 0` and `target - low_water_mark >= 1_000_000` lamports are required. Omitted upgrade fields preserve their values. These indices are distinct from Candid's field-name hashes. Payload types and codecs are defined in `minter/src/state/event.rs` and `libs/types-internal/src/lib.rs`.
 
 ### 3.6. API
 
@@ -431,7 +439,7 @@ The minter adds these metrics to its `/metrics` endpoint. Counters marked "since
 | `operating_balance`, `operating_balance_low`, `operating_balance_shortfall` | gauge | Operating SOL, whether it is below the low-water mark, and the uncovered cost of SPL withdrawals |
 | `operating_refill_enabled`, `operating_refill_low_water_mark`, `operating_refill_target` | gauge | Current refill settings |
 | `operating_refill_pending`, `operating_refill_quarantined` | gauge | State of the current refill intent |
-| `operating_refills_completed`, `operating_refills_failed` | counter | Refill burns that completed or were definitively rejected |
+| `operating_refills_completed` | counter | Refill burns that completed, including deduplicated burns |
 | `operating_refill_errors{reason}` | counter, since upgrade | Refill errors |
 | `operating_top_up_balance`, `operating_top_up_balance_known`, `operating_top_up_balance_read_timestamp_seconds`, `operating_top_up_underfunded` | gauge | Last-read ckSOL balance of the top-up account, whether and when it was read, and whether it cannot fund a full refill |
 
