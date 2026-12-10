@@ -222,7 +222,9 @@ impl From<WithdrawalPurpose> for TransactionPurpose {
     fn from(purpose: WithdrawalPurpose) -> Self {
         match purpose {
             WithdrawalPurpose::Sol { burn_indices } => Self::Withdrawal { burn_indices },
-            WithdrawalPurpose::Spl { cksol_burn_block_index, } => Self::SplWithdrawal {
+            WithdrawalPurpose::Spl {
+                cksol_burn_block_index,
+            } => Self::SplWithdrawal {
                 cksol_burn_block_index,
             },
         }
