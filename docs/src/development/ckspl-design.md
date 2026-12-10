@@ -267,7 +267,7 @@ The initialization and upgrade code enforces these constraints. An upgrade that 
 5. **Ledger IDs**: not the anonymous or management principal, and not already in use by another token, the ckSOL ledger or the SOL RPC canister.
 6. **Refill settings**: when enabled, `low_water_mark > 0` and `target - low_water_mark >= 1_000_000` lamports. The same 1,000,000-lamport minimum applies to new refill burns. Smaller top-up balances wait for more donations.
 
-`withdrawal_fee_token` has no constraint; zero is allowed.
+`withdrawal_fee_token` must be less than `u64::MAX` so that at least one withdrawal amount can exceed it. This applies to registration and updates. Zero is allowed.
 
 ### 3.4. Registration and Operating Funds
 
