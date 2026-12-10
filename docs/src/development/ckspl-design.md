@@ -1,7 +1,5 @@
 # Chain-Key SPL Token (ckSPL) Design
 
-> **Status:** This document describes a design whose implementation is under review. The code is not yet part of the `main` branch; it follows in separate pull requests. The document describes the state after all of them are merged.
-
 - [1. High-Level Goal](#1-high-level-goal)
 - [2. Overview](#2-overview)
 - [3. Technical Details](#3-technical-details)
@@ -218,6 +216,8 @@ flowchart TD
 
 **Transfer fails definitively.** No tokens moved and no ATA was created. The minter restores the treasury reservation, frees the nonce, queues a remint of the full burned token amount and refunds the full rent reserve. The ckSOL service fee is kept. There is no new transfer attempt or new burn.
 
+If the mint's freeze authority freezes the treasury ATA, withdrawals for that mint fail on-chain and follow the same remint and refund path. The minter still keeps the ckSOL service fee, and these failures do not trigger an automatic halt. A per-token withdrawal pause is future work.
+
 **Outcome is unknown.** The nonce and reservations remain held. An RPC error does not cause reimbursement or a replacement transaction with another nonce.
 
 Token remints and ckSOL refunds are separate obligations on separate ledgers. Both use the shared mint helper with fixed retry arguments. Temporary errors remain pending, duplicate replies complete the obligation, and unsafe retries are quarantined for manual resolution.
@@ -419,6 +419,8 @@ ckSOL identifies a deposit mint with a memo that contains the sweep signature an
 
 The ckSOL burn index links the two burns of a withdrawal and every later refund or remint. A token ledger must accept memos of at least 81 bytes (`MAX_SERIALIZED_MEMO_BYTES`); the ICRC-1 default of 32 bytes rejects every deposit mint.
 
+The existing ckSOL ledger is configured for 80-byte memos, which is sufficient for sweep memos with deposit IDs up to `u32::MAX`. Above that, the deposit ID uses a longer CBOR encoding and the sweep memo can require 81 bytes.
+
 ### 3.8. Metrics
 
 The minter adds these metrics to its `/metrics` endpoint. Counters marked "since upgrade" are not derived from the event log and reset at each upgrade.
@@ -456,7 +458,7 @@ SPL withdrawals reuse the destination validation of SOL withdrawals and add no b
 
 Registration does not install or inspect a ledger. Before proposing a mainnet registration:
 
-- [ ] Verify the mint, classic program, decimals and intended asset. Agree ledger names and symbols that distinguish these tokens from Ethereum-backed tokens.
+- [ ] Verify the mint, classic program, decimals and intended asset. Check who controls the mint and freeze authorities, or whether those authorities have been revoked. Agree ledger names and symbols that distinguish these tokens from Ethereum-backed tokens.
 - [ ] Verify the separate token ledger's decimals, fees and minting account: the ckSOL minter principal with its default subaccount. Verify that its `max_memo_length` is at least 81 bytes. Verify that the ledger has its index principal configured and returns the intended index through `icrc106_get_index_principal` (ICRC-106).
 - [ ] Derive and create the treasury ATA from the minter's main address and the mint. Verify its program, owner, mint and usable state; include its address in the proposal.
 - [ ] Review the registration settings and fee units. Check the gross deposit threshold and the ckSOL fee plus rent quote.
