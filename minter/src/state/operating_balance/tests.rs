@@ -106,6 +106,23 @@ fn should_credit_only_completed_burns_and_advance_refill_ids() {
 }
 
 #[test]
+fn should_include_the_shortfall_in_the_refill_amount() {
+    let mut funds = OperatingBalance::default();
+    funds.debit(5_000_000);
+    assert_eq!(funds.balance(), 0);
+    assert_eq!(funds.shortfall(), 5_000_000);
+
+    let amount = funds.refill_amount();
+    assert_eq!(amount, 105_000_000);
+    funds.request_refill(0, amount, 10);
+    funds.complete_refill(0);
+
+    assert_eq!(funds.shortfall(), 0);
+    assert_eq!(funds.balance(), funds.config().target);
+    assert_eq!(funds.refill_amount(), 0);
+}
+
+#[test]
 #[should_panic(expected = "no pending refill")]
 fn should_not_credit_a_refill_twice() {
     let mut funds = OperatingBalance::default();
