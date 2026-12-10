@@ -106,6 +106,9 @@ impl SupportedSplToken {
         self.minimum_deposit_amount
             .checked_add(self.deposit_fee)
             .ok_or_else(|| invalid("SPL minimum deposit plus fee exceeds u64"))?;
+        if self.withdrawal_fee_token == u64::MAX {
+            return Err(invalid("SPL withdrawal fee must be less than u64::MAX"));
+        }
         Ok(())
     }
 
