@@ -25,6 +25,7 @@ use canlog::log;
 use cksol_types::{Memo, MintMemo, SplRefundKind, WithdrawSplId, WithdrawSplOk, WithdrawSplStatus};
 pub use cksol_types::{WithdrawSplError, WithdrawSplLedgerError as LedgerError};
 use cksol_types_internal::{SolanaNetwork, log::Priority};
+use ic_canister_runtime::IcError;
 use icrc_ledger_types::{
     icrc1::{account::Account, transfer::TransferArg},
     icrc2::transfer_from::TransferFromError,
@@ -146,6 +147,12 @@ fn ckspl_burn_error(
     ledger: &CkLedger,
 ) -> LedgerError {
     match error {
+        SplBurnError::Call(IcError::CandidDecodeFailed { .. }) => {
+            LedgerError::TemporarilyUnavailable(format!(
+                "{} burn outcome is unknown. Check the token ledger using the ckSOL burn block index before retrying.",
+                ledger.token_symbol
+            ))
+        }
         SplBurnError::TransferFrom(TransferFromError::InsufficientFunds { balance }) => {
             LedgerError::InsufficientFunds {
                 balance,
@@ -370,8 +377,8 @@ pub async fn burn_withdrawal_amount<R: CanisterRuntime>(
     })
 }
 
-/// Queues a ckSOL refund after a returned token-burn error, as in ckERC20.
-/// The caller holds the withdrawal guard. Call errors and temporary or generic
+/// Queues a ckSOL refund after a definitive token-burn failure.
+/// The caller holds the withdrawal guard. Call rejections and temporary or generic
 /// ledger errors receive a full refund; user errors deduct the ledger fee.
 pub fn schedule_withdrawal_fee_reimbursement<R: CanisterRuntime>(
     runtime: &R,
@@ -382,6 +389,14 @@ pub fn schedule_withdrawal_fee_reimbursement<R: CanisterRuntime>(
     cksol_ledger_fee: Lamport,
 ) {
     let reimbursed_amount = match error {
+        SplBurnError::Call(IcError::CandidDecodeFailed { message }) => {
+            log!(
+                Priority::Error,
+                "Unknown ckSPL burn outcome for withdrawal {cksol_burn_block_index} on ledger {}: {message}. Check the token ledger before issuing a ckSOL refund.",
+                request.ledger_id
+            );
+            return;
+        }
         SplBurnError::Call(_)
         | SplBurnError::TransferFrom(
             TransferFromError::TemporarilyUnavailable | TransferFromError::GenericError { .. },
