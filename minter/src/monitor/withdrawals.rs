@@ -263,6 +263,14 @@ async fn finalize_landed_withdrawal<R: CanisterRuntime>(
                     }
                     match spl_withdrawal_events(withdrawal, &meta, &request, runtime.time()) {
                         Ok(events) => {
+                            if should_defer_spl_withdrawal_settlement(&request, &events) {
+                                // Let the monitor credit SOL sweeps that may cover the cost.
+                                log!(
+                                    Priority::Info,
+                                    "Balance cannot cover SPL withdrawal transaction {signature}, retrying settlement next round"
+                                );
+                                return Finalization::UnresolvedOutcome;
+                            }
                             // The events remove the withdrawal from the in-flight set, so
                             // the failure is counted once.
                             if let Some(error) = meta.err.clone() {
@@ -319,6 +327,18 @@ async fn finalize_landed_withdrawal<R: CanisterRuntime>(
         }
     });
     Finalization::Finalized
+}
+
+fn should_defer_spl_withdrawal_settlement(
+    request: &SplWithdrawalRequest,
+    events: &[EventType],
+) -> bool {
+    // The outcome event comes before any refund. Only a successful withdrawal can spend rent.
+    let Some(EventType::SucceededSplWithdrawalTransaction { lamports_spent, .. }) = events.first()
+    else {
+        return false;
+    };
+    !read_state(|state| state.can_settle_spl_withdrawal(&request.terms, *lamports_spent))
 }
 
 /// The event that halts SPL withdrawals, if this withdrawal succeeded with a rent above

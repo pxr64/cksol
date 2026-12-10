@@ -1214,6 +1214,25 @@ impl State {
         (burn_index, sent, transaction)
     }
 
+    pub(crate) fn can_settle_spl_withdrawal(
+        &self,
+        terms: &SplWithdrawalRequestTerms,
+        lamports_spent: Lamport,
+    ) -> bool {
+        self.balance_after_spl_withdrawal(terms, lamports_spent)
+            .is_some()
+    }
+
+    fn balance_after_spl_withdrawal(
+        &self,
+        terms: &SplWithdrawalRequestTerms,
+        lamports_spent: Lamport,
+    ) -> Option<Lamport> {
+        self.balance
+            .checked_add(spl_withdrawal_sol_cost(terms))
+            .and_then(|balance| balance.checked_sub(lamports_spent))
+    }
+
     /// Returns the part of the SOL reservation that the transaction did not spend. A
     /// rent above the reserve is taken from the balance.
     fn settle_spl_withdrawal_sol_cost(
@@ -1221,11 +1240,8 @@ impl State {
         terms: &SplWithdrawalRequestTerms,
         lamports_spent: Lamport,
     ) {
-        let reserved = spl_withdrawal_sol_cost(terms);
         self.balance = self
-            .balance
-            .checked_add(reserved)
-            .and_then(|balance| balance.checked_sub(lamports_spent))
+            .balance_after_spl_withdrawal(terms, lamports_spent)
             .expect("BUG: the minter balance does not cover the cost of an SPL withdrawal");
     }
 
