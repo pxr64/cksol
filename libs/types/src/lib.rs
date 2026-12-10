@@ -395,7 +395,7 @@ pub enum WithdrawSplError {
         /// The error from the ckSOL ledger.
         error: WithdrawSplLedgerError,
     },
-    /// Burning ckSPL failed after the ckSOL fee was burned.
+    /// The ckSOL fee was burned, but the ckSPL burn failed or its outcome is unknown.
     CkSplLedgerError {
         /// The successful ckSOL fee burn index, also the withdrawal ID.
         cksol_burn_block_index: WithdrawSplId,

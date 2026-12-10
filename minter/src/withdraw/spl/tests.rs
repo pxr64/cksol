@@ -636,6 +636,42 @@ mod fee_reimbursements {
     use super::*;
 
     #[tokio::test]
+    async fn should_not_refund_cksol_when_the_token_burn_reply_cannot_be_decoded() {
+        let token = setup();
+        let request = withdrawal_terms(&token);
+        let runtime = TestCanisterRuntime::new()
+            .add_stub_response(burned(42))
+            .add_stub_error(IcError::CandidDecodeFailed {
+                message: "unexpected ledger reply type".to_string(),
+            })
+            .add_times([999; 10]);
+        let events_before = EventsAssert::from_recorded().len();
+
+        assert_eq!(
+            withdraw_request(&runtime, &request).await,
+            Err(WithdrawSplError::CkSplLedgerError {
+                cksol_burn_block_index: 42,
+                error: LedgerError::TemporarilyUnavailable(format!(
+                    "{} burn outcome is unknown. Check the token ledger using the ckSOL burn block index before retrying.",
+                    token.symbol
+                )),
+            })
+        );
+        let calls = runtime.sent_update_calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].canister_id, token.ledger_id);
+        assert_eq!(
+            calls[1].single_arg::<TransferFromArgs>().memo,
+            Some(Memo::spl_convert(42, request.address).into())
+        );
+        assert_eq!(EventsAssert::from_recorded().len(), events_before);
+        read_state(|state| {
+            assert!(state.pending_spl_cksol_refunds().is_empty());
+            assert!(state.pending_spl_withdrawal_requests().is_empty());
+        });
+    }
+
+    #[tokio::test]
     async fn should_queue_the_refund_of_the_fee_and_rent_reserve_like_ckerc20() {
         let token = setup();
         let request = SplWithdrawalRequestTerms {
