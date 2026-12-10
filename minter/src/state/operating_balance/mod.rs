@@ -57,7 +57,7 @@ impl OperatingBalance {
         self.completed_refills
     }
 
-    /// Amount needed to reach the target; zero when a new refill is not due.
+    /// Amount needed to repay the shortfall and reach the target; zero when a refill is not due.
     pub fn refill_amount(&self) -> u64 {
         if !self.config.enabled
             || self.pending.is_some()
@@ -65,7 +65,10 @@ impl OperatingBalance {
         {
             return 0;
         }
-        self.config.target.saturating_sub(self.balance)
+        self.config
+            .target
+            .saturating_sub(self.balance)
+            .saturating_add(self.shortfall)
     }
 
     /// Removes funds from the spendable operating counter while a sweep is unresolved.
