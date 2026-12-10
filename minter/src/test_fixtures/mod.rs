@@ -2004,7 +2004,12 @@ pub(crate) fn assert_mint_failure_metrics(
     let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
     crate::metrics::encode_failed_mint_metrics(&mut encoder).unwrap();
     let metrics = String::from_utf8(encoder.into_inner()).unwrap();
-    for (queue, label) in [(MintQueue::Sol, "sol"), (MintQueue::Spl, "spl")] {
+    for (queue, label) in [
+        (MintQueue::Sol, "sol"),
+        (MintQueue::Spl, "spl"),
+        (MintQueue::SplCkSolRefund, "spl_cksol_refund"),
+        (MintQueue::SplReimbursement, "spl_reimbursement"),
+    ] {
         for (reason, reason_label) in [
             (FailedMintReason::Expired, "expired"),
             (FailedMintReason::Rejected, "rejected"),
@@ -2034,6 +2039,18 @@ pub fn assert_spl_deposit_metrics(expected: &[&str]) {
     let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
     crate::state::read_state(|s| crate::metrics::encode_spl_deposit_metrics(&mut encoder, s))
         .unwrap();
+    let metrics = String::from_utf8(encoder.into_inner()).unwrap();
+    for line in expected {
+        assert!(metrics.contains(line), "missing {line} in {metrics}");
+    }
+}
+
+pub fn assert_spl_withdrawal_metrics(now: u64, expected: &[&str]) {
+    let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
+    crate::state::read_state(|s| {
+        crate::metrics::encode_spl_withdrawal_metrics(&mut encoder, s, now)
+    })
+    .unwrap();
     let metrics = String::from_utf8(encoder.into_inner()).unwrap();
     for line in expected {
         assert!(metrics.contains(line), "missing {line} in {metrics}");
