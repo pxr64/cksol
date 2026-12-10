@@ -1,3 +1,4 @@
+use super::{BoundWithdrawal, WithdrawalPurpose};
 use crate::{
     address::{associated_token_address, minter_address, minter_public_key},
     constants::CKSOL_LEDGER_TRANSACTION_FEE,
@@ -15,11 +16,10 @@ use crate::{
         CreatedSplWithdrawalTransaction, PendingSplCkSolRefund, PendingSplWithdrawalReimbursement,
         State, SupportedSplToken, TaskType,
         audit::process_event,
-        event::{EventType, SplWithdrawalRequest, SplWithdrawalRequestTerms, TransactionPurpose},
+        event::{EventType, SplWithdrawalRequest, SplWithdrawalRequestTerms},
         mutate_state, read_state,
     },
     storage::MintQueue,
-    withdraw::BoundWithdrawal,
 };
 use canlog::log;
 use cksol_types::{Memo, MintMemo, SplRefundKind, WithdrawSplId, WithdrawSplOk, WithdrawSplStatus};
@@ -100,7 +100,7 @@ pub(super) fn bound_withdrawal(
 ) -> Result<BoundWithdrawal, CreateTransferError> {
     Ok(BoundWithdrawal {
         nonce_account: *nonce_account,
-        purpose: TransactionPurpose::SplWithdrawal {
+        purpose: WithdrawalPurpose::Spl {
             cksol_burn_block_index: created.cksol_burn_block_index,
         },
         message: state.bound_spl_withdrawal_message(nonce_account, created)?,
