@@ -20,9 +20,7 @@ use crate::{
     numeric::LedgerBurnIndex,
     rpc::submit_transaction_skipping_preflight,
     runtime::CanisterRuntime,
-    sol_transfer::{
-        CreateTransferError, build_batch_withdrawal_message, sign_batch_withdrawal_message,
-    },
+    sol_transfer::{CreateTransferError, build_batch_withdrawal_message, sign_withdrawal_message},
     state::{
         CreatedWithdrawalTransaction, State, TaskType, WithdrawalPlan,
         audit::process_event,
@@ -205,10 +203,30 @@ struct ReservedPlan {
 }
 
 /// A created transaction, rebuilt from state for signing.
-pub(super) struct BoundWithdrawal {
-    pub(super) nonce_account: Address,
-    pub(super) purpose: TransactionPurpose,
-    pub(super) message: Message,
+struct BoundWithdrawal {
+    nonce_account: Address,
+    purpose: WithdrawalPurpose,
+    message: Message,
+}
+
+enum WithdrawalPurpose {
+    Sol {
+        burn_indices: Vec<LedgerBurnIndex>,
+    },
+    Spl {
+        cksol_burn_block_index: LedgerBurnIndex,
+    },
+}
+
+impl From<WithdrawalPurpose> for TransactionPurpose {
+    fn from(purpose: WithdrawalPurpose) -> Self {
+        match purpose {
+            WithdrawalPurpose::Sol { burn_indices } => Self::Withdrawal { burn_indices },
+            WithdrawalPurpose::Spl { cksol_burn_block_index, } => Self::SplWithdrawal {
+                cksol_burn_block_index,
+            },
+        }
+    }
 }
 
 async fn create_transactions_batch<R: CanisterRuntime>(
@@ -411,7 +429,7 @@ fn bound_withdrawal(
     )?;
     Ok(BoundWithdrawal {
         nonce_account: *nonce_account,
-        purpose: TransactionPurpose::Withdrawal {
+        purpose: WithdrawalPurpose::Sol {
             burn_indices: created.burn_indices.clone(),
         },
         message,
@@ -450,7 +468,7 @@ async fn sign_transaction<R: CanisterRuntime>(
         purpose,
         message,
     } = withdrawal;
-    let transaction = match sign_batch_withdrawal_message(runtime, message).await {
+    let transaction = match sign_withdrawal_message(runtime, message).await {
         Ok(transaction) => transaction,
         Err(e) => {
             log!(
@@ -467,7 +485,7 @@ async fn sign_transaction<R: CanisterRuntime>(
                 signature: transaction.signatures[0],
                 message: transaction.message.clone().into(),
                 signers: vec![Signer::Minter],
-                purpose,
+                purpose: purpose.into(),
             },
             runtime,
         )
