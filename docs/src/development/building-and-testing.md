@@ -85,6 +85,24 @@ cargo test -p cksol-int-tests --test solana_test_validator
 
 This writes `coverage/`, including a browsable report at `coverage/html/index.html`. CI runs the same script and publishes the summary and the report as a build artifact.
 
+### Mixed SOL and SPL replay on upgrade
+
+The `replay_upgrade` PocketIC test builds a 10,000-event history in batches, then upgrades to the normal minter Wasm. It checks that deposits and withdrawals are restored and prints the instruction count from `post_upgrade_instructions_consumed`. The two Wasm builds use the same temporary build directory. The test saves a copy of the fixture build before compiling the normal minter.
+
+Run this from the repository root with an existing PocketIC server binary available through `POCKET_IC_BIN`:
+
+```sh
+replay_dir=$(mktemp -d)
+cargo build --locked --release --target wasm32-unknown-unknown \
+  --target-dir "$replay_dir/target" -p cksol_minter --features canbench-rs
+cp "$replay_dir/target/wasm32-unknown-unknown/release/cksol_minter.wasm" "$replay_dir/fixture.wasm"
+cargo build --locked --release --target wasm32-unknown-unknown \
+  --target-dir "$replay_dir/target" -p cksol_minter
+CKSOL_REPLAY_FIXTURE_WASM_PATH="$replay_dir/fixture.wasm" \
+CKSOL_MINTER_WASM_PATH="$replay_dir/target/wasm32-unknown-unknown/release/cksol_minter.wasm" \
+  cargo test --locked -p cksol-int-tests --test replay_upgrade -- --ignored --nocapture
+```
+
 ## Documentation
 
 This book is built with [mdbook](https://rust-lang.github.io/mdBook/) from the `docs/` directory:
