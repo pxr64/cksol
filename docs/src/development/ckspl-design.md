@@ -169,7 +169,8 @@ sequenceDiagram
 | Burn result | Action |
 | --- | --- |
 | ckSOL burn fails | Return an error; do not attempt the token burn |
-| Token burn returns a call error, temporary unavailability or generic ledger error | Queue a refund of the full burned ckSOL amount |
+| Token burn call fails to execute or is rejected, or the ledger returns temporary unavailability or a generic ledger error | Queue a refund of the full burned ckSOL amount |
+| The token burn reply cannot be decoded | The burn outcome is unknown. No withdrawal or automatic refund is recorded. Check the token ledger for the `SplConvert` memo with the returned ckSOL burn index before retrying |
 | Token burn returns insufficient funds, insufficient allowance or `BadBurn` | Queue a refund of burned ckSOL minus one ckSOL ledger fee, currently 500 lamports |
 | Token burn returns `BadFee`, `TooOld`, `CreatedInFuture` or `Duplicate` | Trap as an unexpected ledger response; no automatic refund is recorded by this path |
 
@@ -400,7 +401,7 @@ Clients should handle these errors explicitly; the remaining variants are in the
 | `withdraw_spl` | `WithdrawalsHalted` | SPL withdrawals are halted until an upgrade resumes them; nothing was burned |
 | `withdraw_spl` | `ValueTooSmall` | The amount does not exceed `withdrawal_fee_token`; nothing was burned |
 | `withdraw_spl` | `CkSolLedgerError` | The token burn was not attempted. A call or reply-decoding error can leave the ckSOL burn outcome unknown; check ledger history before retrying |
-| `withdraw_spl` | `CkSplLedgerError` | The token burn failed after the ckSOL burn; the error carries the ckSOL burn index to follow the refund with `withdraw_spl_status` |
+| `withdraw_spl` | `CkSplLedgerError` | The ckSOL burn succeeded. For a confirmed token burn failure, use the returned ckSOL burn index to follow the refund with `withdraw_spl_status`. If the token burn outcome is unknown, check the token ledger for the `SplConvert` memo with that index before retrying. No automatic refund is queued in that case |
 | both | `AlreadyProcessing`, `TemporarilyUnavailable` | Retry later |
 
 ### 3.7. Ledger Memos
