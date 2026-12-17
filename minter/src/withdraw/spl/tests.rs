@@ -3564,7 +3564,10 @@ mod settlement {
 
     mod halt {
         use super::*;
-        use crate::test_fixtures::assert_spl_withdrawal_metrics;
+        use crate::test_fixtures::{
+            assert_spl_withdrawal_metrics,
+            events::{queue, submit_sweep_to, succeed_transaction},
+        };
 
         fn halt_event(signature: Signature, rent_spent: Lamport) -> EventType {
             EventType::HaltedSplWithdrawals {
@@ -3619,6 +3622,82 @@ mod settlement {
                 withdrawal_status(42),
                 WithdrawSplStatus::TxFinalized { .. }
             ));
+            assert_replay();
+        }
+
+        #[tokio::test]
+        async fn should_credit_a_sol_sweep_while_spl_withdrawal_settlement_waits_for_funds() {
+            let signature = setup_sent_withdrawal();
+            // The on-chain cost exceeds the tracked balance plus this withdrawal's
+            // reservation by one lamport. The first round records the halt.
+            let rent_spent = BALANCE + 1 - FEE_PER_SIGNATURE;
+            let withdrawal_reply = outcome(&signature, Some(rent_spent), true);
+            finalize(withdrawal_reply.clone()).await;
+            assert!(halted());
+            assert_eq!(recorded_halts(), 1);
+
+            // A SOL sweep landed, but the monitor has yet to credit it.
+            let deposit_ids = devnet_sweep::derived_deposits()
+                .into_iter()
+                .map(|(_, deposit)| {
+                    let id = read_state(|state| state.deposits().next_id());
+                    queue(id, deposit);
+                    id
+                })
+                .collect();
+            let sweep_signature = devnet_sweep::transaction_signature();
+            submit_sweep_to(
+                sweep_signature,
+                deposit_ids,
+                devnet_sweep::minter_main_address(),
+            );
+            succeed_transaction(sweep_signature);
+
+            // The withdrawal is checked before the sweep is credited in this round.
+            let runtime = TestCanisterRuntime::new()
+                .add_times([2_000; 30])
+                .add_stub_response(advanced_nonce())
+                .add_stub_response(withdrawal_reply.clone())
+                .add_stub_response(GetTransactionResult::Consistent(Ok(Some(
+                    devnet_sweep::derived_outcome().try_into().unwrap(),
+                ))));
+            let events_before = EventsAssert::from_recorded().len();
+            finalize_transactions(runtime).await;
+
+            assert!(matches!(
+                withdrawal_status(42),
+                WithdrawSplStatus::TxSent { .. }
+            ));
+            assert_eq!(EventsAssert::from_recorded().len(), events_before + 1);
+            read_state(|state| {
+                assert_eq!(state.nonce_pool().num_free_accounts(), 0);
+                assert_eq!(state.spl_treasury_balance(&mint()), TOKENS - TRANSFERRED);
+                assert!(state.deposits().finalized().is_empty());
+                assert_eq!(
+                    state.balance(),
+                    BALANCE - SOL_COST + devnet_sweep::AMOUNT_RECEIVED
+                );
+            });
+
+            // The credited SOL now lets the monitor settle the same transaction.
+            finalize(withdrawal_reply).await;
+
+            let events = EventsAssert::from_recorded();
+            assert_eq!(events.len(), events_before + 2);
+            events.expect_contains_event_eq(EventType::SucceededSplWithdrawalTransaction {
+                signature,
+                lamports_spent: BALANCE + 1,
+                rent_spent,
+            });
+            assert!(matches!(
+                withdrawal_status(42),
+                WithdrawSplStatus::TxFinalized { .. }
+            ));
+            assert!(halted());
+            read_state(|state| {
+                assert_eq!(state.nonce_pool().num_free_accounts(), 1);
+                assert_eq!(state.balance(), devnet_sweep::AMOUNT_RECEIVED - 1);
+            });
             assert_replay();
         }
 
