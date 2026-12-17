@@ -1,11 +1,11 @@
 use crate::{
-    BurnMemo, DepositSolId,
+    BurnMemo, DepositSolId, SplRefundKind, WithdrawSplId,
     memo::{MAX_SERIALIZED_MEMO_BYTES, Memo as CkSolMinterMemo, MintMemo},
 };
 use icrc_ledger_types::icrc1::transfer::Memo as Icrc1Memo;
 use proptest::{
     array::uniform,
-    prelude::{Strategy, any},
+    prelude::{Just, Strategy, any},
     prop_assert, prop_oneof, proptest,
 };
 
@@ -80,12 +80,32 @@ fn encoded_len(memo: CkSolMinterMemo) -> usize {
 fn arb_memo() -> impl Strategy<Value = CkSolMinterMemo> {
     prop_oneof![
         arb_mint_memo().prop_map(CkSolMinterMemo::Mint),
-        arb_burn_memo().prop_map(CkSolMinterMemo::Burn)
+        arb_burn_memo().prop_map(CkSolMinterMemo::Burn),
+        (any::<[u8; 32]>(), any::<u64>(), any::<[u8; 32]>()).prop_map(
+            |(mint, amount, to_address)| {
+                CkSolMinterMemo::spl_withdrawal_fee(mint.into(), amount, to_address.into())
+            }
+        ),
+        (any::<WithdrawSplId>(), any::<[u8; 32]>()).prop_map(|(burn_index, to_address)| {
+            CkSolMinterMemo::spl_convert(burn_index, to_address.into())
+        }),
     ]
 }
 
 fn arb_mint_memo() -> impl Strategy<Value = MintMemo> {
-    arb_sweep_mint_memo(any::<DepositSolId>())
+    prop_oneof![
+        arb_sweep_mint_memo(any::<DepositSolId>()),
+        (
+            any::<WithdrawSplId>(),
+            prop_oneof![
+                Just(SplRefundKind::FailedTokenBurn),
+                Just(SplRefundKind::UnusedRent),
+                Just(SplRefundKind::FailedTransferRent),
+            ],
+        )
+            .prop_map(|(burn_index, kind)| MintMemo::spl_cksol_refund(burn_index, kind)),
+        any::<WithdrawSplId>().prop_map(MintMemo::spl_withdrawal_reimbursement),
+    ]
 }
 
 fn arb_sweep_mint_memo(
@@ -110,7 +130,6 @@ fn arb_burn_memo() -> impl Strategy<Value = BurnMemo> {
 
 #[test]
 fn should_encode_the_cksol_refund_memo_with_its_burn_index_and_kind() {
-    use crate::SplRefundKind;
     for (kind, tag) in [
         (SplRefundKind::FailedTokenBurn, 0),
         (SplRefundKind::UnusedRent, 1),
@@ -137,15 +156,27 @@ fn should_encode_the_cksol_refund_memo_with_its_burn_index_and_kind() {
 }
 
 #[test]
-fn should_fit_the_maximum_token_amount_in_an_80_byte_fee_memo() {
-    let memo = CkSolMinterMemo::spl_withdrawal_fee([0xAB; 32].into(), u64::MAX, [0xCD; 32].into());
-    let encoded = Icrc1Memo::from(memo.clone());
-    assert_eq!(encoded.0.len(), 80);
-    assert!(encoded.0.len() <= MAX_SERIALIZED_MEMO_BYTES as usize);
+fn should_fit_large_spl_withdrawal_fee_memos_at_the_cksol_ledger_limit() {
+    let mint = [0xAB; 32].into();
+    let to_address = [0xCD; 32].into();
+    let largest_u32 = u64::from(u32::MAX);
     assert_eq!(
-        minicbor::decode::<CkSolMinterMemo>(&encoded.0).unwrap(),
-        memo
+        encoded_len(CkSolMinterMemo::spl_withdrawal_fee(
+            mint,
+            largest_u32,
+            to_address
+        )),
+        TYPICAL_LEDGER_MAX_MEMO_BYTES - 4
     );
+    for amount in [largest_u32 + 1, u64::MAX] {
+        let memo = CkSolMinterMemo::spl_withdrawal_fee(mint, amount, to_address);
+        let encoded = Icrc1Memo::from(memo.clone());
+        assert_eq!(encoded.0.len(), TYPICAL_LEDGER_MAX_MEMO_BYTES);
+        assert_eq!(
+            minicbor::decode::<CkSolMinterMemo>(&encoded.0).unwrap(),
+            memo
+        );
+    }
 }
 
 #[test]

@@ -417,9 +417,9 @@ ckSOL identifies a deposit mint with a memo that contains the sweep signature an
 | ckSPL | Remint after a failed transfer | `Mint` (0) / `SplWithdrawalReimbursement` (3) | 0: `cksol_burn_block_index` |
 | ckSOL | Refill burn from the top-up account | `Burn` (1) / `OperatingRefill` (1) | 0: `refill_id` |
 
-The ckSOL burn index links the two burns of a withdrawal and every later refund or remint. A token ledger must accept memos of at least 81 bytes (`MAX_SERIALIZED_MEMO_BYTES`); the ICRC-1 default of 32 bytes rejects every deposit mint.
+The ckSOL burn index links the two burns of a withdrawal and every later refund or remint. A ckSPL token ledger must accept memos of at least 80 bytes, matching the ckSOL ledger's `max_memo_length`. The ICRC-1 default of 32 bytes rejects every deposit mint.
 
-The existing ckSOL ledger is configured for 80-byte memos, which is sufficient for sweep memos with deposit IDs up to `u32::MAX`. Above that, the deposit ID uses a longer CBOR encoding and the sweep memo can require 81 bytes.
+`SplWithdrawalFee` reaches the ckSOL ledger's 80-byte memo limit when the withdrawal amount exceeds `u32::MAX` in the token's smallest units. The same limit fits sweep mint memos with deposit IDs up to `u32::MAX`. Above that, the deposit ID needs a longer CBOR encoding and the sweep memo requires 81 bytes (`MAX_SERIALIZED_MEMO_BYTES`).
 
 ### 3.8. Metrics
 
@@ -459,7 +459,7 @@ SPL withdrawals reuse the destination validation of SOL withdrawals and add no b
 Registration does not install or inspect a ledger. Before proposing a mainnet registration:
 
 - [ ] Verify the mint, classic program, decimals and intended asset. Check who controls the mint and freeze authorities, or whether those authorities have been revoked. Agree ledger names and symbols that distinguish these tokens from Ethereum-backed tokens.
-- [ ] Verify the separate token ledger's decimals, fees and minting account: the ckSOL minter principal with its default subaccount. Verify that its `max_memo_length` is at least 81 bytes. Verify that the ledger has its index principal configured and returns the intended index through `icrc106_get_index_principal` (ICRC-106).
+- [ ] Verify the separate token ledger's decimals, fees and minting account: the ckSOL minter principal with its default subaccount. Verify that its `max_memo_length` is at least 80 bytes. Verify that the ledger has its index principal configured and returns the intended index through `icrc106_get_index_principal` (ICRC-106).
 - [ ] Derive and create the treasury ATA from the minter's main address and the mint. Verify its program, owner, mint and usable state; include its address in the proposal.
 - [ ] Review the registration settings and fee units. Check the gross deposit threshold and the ckSOL fee plus rent quote.
 - [ ] Fund the top-up account returned by `get_operating_balance`. Verify refill settings and the initial refill.
