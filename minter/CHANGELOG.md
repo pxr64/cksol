@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Deposit registered classic SPL tokens to mint ckSPL, and burn ckSPL to withdraw the original tokens. Use the SPL status endpoints to track deposits and withdrawals.
+- Register tokens and update their fees, deposit minimums and deposit pause settings through an upgrade.
+- Automatically refill the operating SOL balance by burning ckSOL from the top-up account. Use `get_operating_balance` to check the balance and find the account.
+- Halt SPL withdrawals if destination account rent exceeds the withdrawal's recorded reserve and the current reserve. Resume through an upgrade.
+- Metrics for SPL failures, quarantined deposits and refunds, withdrawal halt status, rent overruns and operating balance refills.
+
+### Changed
+
+- `failed_credit_attempts` and `failed_mint_attempts` now include a `queue` label. Update existing alerts to select the relevant queue or aggregate across queues.
+
 ## [0.2.0] - 2026-11-13
 
 The automatic deposit flow is disabled until `automatic_deposit_fee` is set, which the upgrade installing this version should do, as described under "Enable the automatic deposit flow" in the deployment guide. Once the flow is enabled, the upgrade can no longer be rolled back: a faulty version has to be fixed forward.

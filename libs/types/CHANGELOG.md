@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Types for classic SPL deposits and withdrawals, including their IDs, statuses and errors.
+- Types for registered SPL tokens, collected fees and rent refund status.
+
+### Changed
+
+- **Breaking** — `MinterInfo` has new optional fields for SPL tokens, deposit costs, collected fees and withdrawal halt status. Rust struct literals must set these fields.
+- **Breaking** — `Memo` adds `SplWithdrawalFee` and `SplConvert`. `MintMemo` adds `SplCkSolRefund` and `SplWithdrawalReimbursement`. `BurnMemo` adds `OperatingRefill`. Rust code that matches every variant must handle the new cases.
+
 ## [0.2.0] - 2026-11-13
 
 ### Added
