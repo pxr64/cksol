@@ -375,6 +375,37 @@ fn should_reject_wrapped_sol_registration() {
 }
 
 #[test]
+fn should_reject_a_token_registration_with_the_maximum_withdrawal_fee() {
+    let token = SplTokenRegistration {
+        withdrawal_fee_token: Some(u64::MAX),
+        ..registration()
+    };
+
+    assert_eq!(
+        state().upgrade(add(token)),
+        Err(invalid("SPL withdrawal fee must be less than u64::MAX"))
+    );
+}
+
+#[test]
+fn should_reject_a_token_update_with_the_maximum_withdrawal_fee() {
+    let mut state = state();
+    let token = registration();
+    state.upgrade(add(token.clone())).unwrap();
+
+    assert_eq!(
+        state.upgrade(UpgradeArgs {
+            update_spl_tokens: Some(vec![SplTokenUpdate {
+                withdrawal_fee_token: Some(u64::MAX),
+                ..update(&token)
+            }]),
+            ..Default::default()
+        }),
+        Err(invalid("SPL withdrawal fee must be less than u64::MAX"))
+    );
+}
+
+#[test]
 fn should_register_and_update_the_token_withdrawal_fee() {
     let mut state = state();
     let token = registration();
@@ -405,7 +436,7 @@ fn should_register_and_update_the_token_withdrawal_fee() {
         (Some(7), 7),
         (None, 7),
         (Some(0), 0),
-        (Some(u64::MAX), u64::MAX),
+        (Some(u64::MAX - 1), u64::MAX - 1),
     ] {
         let deposit_settings = state.supported_spl_tokens();
         state
@@ -443,7 +474,7 @@ fn should_register_and_update_the_token_withdrawal_fee() {
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(fee(&state, &token), u64::MAX);
+    assert_eq!(fee(&state, &token), u64::MAX - 1);
 
     // The discovery lists the tokens in mint-address order.
     let info = state.supported_spl_tokens();
@@ -451,7 +482,7 @@ fn should_register_and_update_the_token_withdrawal_fee() {
         info.iter()
             .map(|token| token.withdrawal_fee_token)
             .collect::<Vec<_>>(),
-        [25, u64::MAX]
+        [25, u64::MAX - 1]
     );
 }
 
@@ -521,7 +552,9 @@ fn should_report_the_cksol_withdrawal_fees_with_each_token() {
 
 #[test]
 fn should_report_the_minimum_withdrawal_amount_with_each_token() {
-    for (withdrawal_fee_token, minimum) in [(None, 1), (Some(25), 26), (Some(u64::MAX), u64::MAX)] {
+    for (withdrawal_fee_token, minimum) in
+        [(None, 1), (Some(25), 26), (Some(u64::MAX - 1), u64::MAX)]
+    {
         let mut state = state();
         state
             .upgrade(add(SplTokenRegistration {
