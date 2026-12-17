@@ -209,17 +209,7 @@ fn quarantine<R: CanisterRuntime>(
     refill_id: u64,
     reason: OperatingRefillQuarantineReason,
 ) {
-    let metric_reason = match reason {
-        OperatingRefillQuarantineReason::Rejected
-        | OperatingRefillQuarantineReason::RejectedAfterRetry => {
-            OperatingRefillErrorReason::Rejected
-        }
-        OperatingRefillQuarantineReason::TooOld => OperatingRefillErrorReason::TooOld,
-        OperatingRefillQuarantineReason::DeduplicationExpired => {
-            OperatingRefillErrorReason::DeduplicationExpired
-        }
-    };
-    record_operating_refill_error(metric_reason);
+    record_operating_refill_error(reason.into());
     log!(
         Priority::Error,
         "Quarantining operating refill {refill_id}: {reason:?}"
