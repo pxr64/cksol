@@ -212,8 +212,8 @@ impl From<GuardError> for WithdrawSplError {
 }
 
 /// Selects the token ledger and checks the amount in the token's smallest units.
-/// The minter enforces no minimum: the amount only has to exceed the token fee, so that
-/// some tokens are transferred. The token ledger rejects a burn below its own minimum.
+/// The minter rejects amounts at or below the token fee. The token ledger may also reject
+/// a burn below its own minimum.
 pub fn validate_token(mint: Address, amount: u64) -> Result<SupportedSplToken, WithdrawSplError> {
     let token = read_state(|state| state.supported_spl_token(&mint).cloned())
         .ok_or(WithdrawSplError::TokenNotSupported { mint: mint.into() })?;

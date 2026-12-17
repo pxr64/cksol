@@ -533,9 +533,9 @@ async fn should_halt_withdrawals_after_a_rent_above_the_reserve_until_an_upgrade
     setup.drop().await;
 }
 
-/// A rent far above the reserve makes the settlement trap. The minter must stay halted.
+/// Settlement waits for funds when the rent overrun is unaffordable. The minter stays halted.
 #[tokio::test]
-async fn should_keep_the_halt_when_the_settlement_traps_on_a_low_balance() {
+async fn should_keep_the_halt_while_settlement_waits_for_funds() {
     let (setup, account) = setup_with_tokens().await;
     let token_ledger = setup.install_spl_ledger(DECIMALS).await;
     deposit_tokens_and_approve(&setup, &token_ledger, account).await;
@@ -571,7 +571,7 @@ async fn should_keep_the_halt_when_the_settlement_traps_on_a_low_balance() {
     );
     let events_after_the_halt = setup.minter().get_all_events().await.len();
 
-    // Round 2: the settlement traps.
+    // Round 2: the settlement waits for enough SOL to cover the rent overrun.
     finalize_withdrawal_from(
         &setup,
         &signature,
@@ -580,8 +580,7 @@ async fn should_keep_the_halt_when_the_settlement_traps_on_a_low_balance() {
     )
     .await;
 
-    // The trap undid round 2 only. The withdrawal is not settled, and the minter is
-    // still halted.
+    // The withdrawal remains in flight and the halt stays in effect.
     assert_eq!(
         setup
             .minter()
@@ -621,6 +620,14 @@ async fn should_keep_the_halt_when_the_settlement_traps_on_a_low_balance() {
         setup.minter().withdraw_spl(withdrawal_args(1_000)).await,
         Err(WithdrawSplError::WithdrawalsHalted)
     );
+
+    let setup = setup
+        .check_metrics()
+        .await
+        .assert_contains_metric_matching(
+            r#"undecided_withdrawal_transactions\{reason="unresolved_outcome"\} 1 \d+"#,
+        )
+        .into();
 
     // The halt also survives an upgrade.
     setup

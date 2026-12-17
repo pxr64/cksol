@@ -616,8 +616,8 @@ pub struct SplTokenInfo {
     /// Whether new deposit requests are paused.
     pub deposits_paused: bool,
     /// Withdrawal fee in the token's smallest units. A withdrawal of `amount` burns `amount`
-    /// and transfers `amount - withdrawal_fee_token`. The minter enforces no minimum amount; the
-    /// token ledger rejects a burn below its own minimum.
+    /// and transfers `amount - withdrawal_fee_token`. The minter rejects amounts at or below
+    /// the fee. The token ledger may also reject a burn below its own minimum.
     pub withdrawal_fee_token: u64,
     /// The smallest amount that a withdrawal request can have, in the token's smallest
     /// units: `withdrawal_fee_token + 1`. It is derived, not a setting.

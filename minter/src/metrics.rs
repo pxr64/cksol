@@ -192,7 +192,7 @@ pub fn encode_metrics(w: &mut MetricsEncoder<Vec<u8>>, s: &State) -> std::io::Re
     )?;
     let mut undecided_withdrawal_transactions = w.gauge_vec(
         "undecided_withdrawal_transactions",
-        "Number of in-flight withdrawal transactions left undecided by the last finalization round, by reason: a stale nonce read, a failed nonce read, or a nonce advance whose outcome could not be fetched.",
+        "Number of in-flight withdrawal transactions left undecided by the last finalization round, by reason: a stale nonce read, a failed nonce read, or an unresolved outcome after a nonce advance.",
     )?;
     for reason in UndecidedWithdrawalReason::ALL {
         undecided_withdrawal_transactions = undecided_withdrawal_transactions.value(
