@@ -1,27 +1,31 @@
 use crate::{
-    address::minter_address,
-    constants::RENT_EXEMPTION_THRESHOLD,
+    address::{account_address, associated_token_address, minter_address},
+    constants::{FEE_PER_SIGNATURE, RENT_EXEMPTION_THRESHOLD},
     lifecycle,
     numeric::{LedgerBurnIndex, LedgerMintIndex},
     rpc::BlockHeight,
     runtime::IcCanisterRuntime,
     sol_transfer::build_batch_withdrawal_message,
     state::{
-        DepositBalance, DepositOrigin, QueuedDeposit, SchnorrPublicKey, Sweep,
+        DepositBalance, DepositOrigin, QueuedDeposit, QueuedSplDeposit, SPL_SWEEP_TRANSACTION_FEE,
+        SchnorrPublicKey, SplSweep, Sweep,
         audit::{process_event, replay_events},
         event::{
-            CreditedDeposit, EventType, Signer, TransactionPurpose, VersionedMessage,
-            WithdrawalRequest,
+            CreditedDeposit, EventType, Signer, SplWithdrawalRequest, SplWithdrawalRequestTerms,
+            TransactionPurpose, VersionedMessage, WithdrawalRequest,
         },
-        init_once_state, mutate_state, reset_state,
+        init_once_state, mutate_state, read_state, reset_state,
     },
     storage::{reset_events, total_event_count, with_event_iter},
 };
 use canbench_rs::bench;
 use candid::Principal;
-use cksol_types_internal::{Ed25519KeyName, InitArgs, SolanaNetwork};
+use cksol_types_internal::{
+    Ed25519KeyName, InitArgs, SolanaNetwork, SplTokenRegistration, UpgradeArgs,
+};
 use ic_ed25519::{PocketIcMasterPublicKeyId, PublicKey};
 use icrc_ledger_types::icrc1::account::Account;
+use solana_address::Address;
 use solana_signature::Signature;
 
 const INDEX_OFFSET_QUARANTINE: usize = 10_000;
@@ -169,9 +173,8 @@ fn accept_and_submit_withdrawal(account_index: usize, burn_index: u64, sig: Sign
     });
 }
 
-/// Populates the event log with ~10k events covering every event type
-/// except Upgrade and the quarantined-pending-mint case, then clears
-/// in-memory state so that `replay_events` can rebuild it from stable storage.
+/// Populates the log with ~10k SOL events, then clears in-memory state so
+/// that `replay_events` can rebuild it from stable storage.
 fn setup_10k_events() {
     reset_events();
     reset_state();
@@ -270,4 +273,209 @@ fn post_upgrade_10k_events() -> canbench_rs::BenchResult {
     canbench_rs::bench_fn(|| {
         init_once_state(with_event_iter(|events| replay_events(events)));
     })
+}
+
+// Fixture generation and replay share the benchmark query's instruction budget.
+const SPL_REPLAY_OPERATIONS: usize = 100;
+const SPL_REPLAY_MINT: Address = Address::new_from_array([0xA5; 32]);
+const SPL_REPLAY_TOKEN_AMOUNT: u64 = 10_000_000;
+const SPL_REPLAY_DEPOSIT_FEE: u64 = 1_000;
+const SPL_REPLAY_WITHDRAWAL_FEE: u64 = 2_000;
+
+/// Initializes the minter, funds main and operating SOL through recorded events,
+/// and registers one mint. This gives both cases the same ten-event prefix.
+fn setup_spl_replay() {
+    reset_events();
+    reset_state();
+    lifecycle::init(init_args(), IcCanisterRuntime::new());
+    let key = master_key();
+    record(EventType::MinterPublicKeyFetched {
+        public_key: key.public_key,
+        chain_code: key.chain_code,
+    });
+
+    let funding_signature = signature(SPL_REPLAY_OPERATIONS);
+    let funding_amount = 10_000_000_000;
+    let amount_received = funding_amount - FEE_PER_SIGNATURE;
+    queue_and_sweep(0, 0, funding_amount, funding_signature);
+    record(EventType::SucceededTransaction {
+        signature: funding_signature,
+    });
+    record(EventType::CreditedSweep {
+        signature: funding_signature,
+        amount_received,
+        mints: vec![CreditedDeposit {
+            deposit_id: 0,
+            amount_to_mint: amount_received,
+        }],
+    });
+    record(EventType::MintedSweptDeposit {
+        deposit_id: 0,
+        mint_block_index: 0.into(),
+    });
+    record(EventType::RequestedOperatingRefill {
+        refill_id: 0,
+        amount: SPL_SWEEP_TRANSACTION_FEE * SPL_REPLAY_OPERATIONS as u64,
+        created_at_time: 0,
+    });
+    record(EventType::CompletedOperatingRefill {
+        refill_id: 0,
+        burn_block_index: 1,
+    });
+    record(EventType::Upgrade(UpgradeArgs {
+        add_spl_tokens: Some(vec![SplTokenRegistration {
+            mint: SPL_REPLAY_MINT.to_string(),
+            token_program: spl_token_interface::id().to_string(),
+            decimals: 6,
+            ledger_id: Principal::from_slice(&[3; 20]),
+            symbol: "ckBench".to_string(),
+            minimum_deposit_amount: 1,
+            deposit_fee: SPL_REPLAY_DEPOSIT_FEE,
+            deposits_paused: false,
+            withdrawal_fee_token: Some(SPL_REPLAY_WITHDRAWAL_FEE),
+        }]),
+        ..Default::default()
+    }));
+    assert_eq!(total_event_count(), 10);
+}
+
+fn record_spl_deposit(index: usize, amount: u64) {
+    let deposit_id = index as u64;
+    let account = account(index);
+    let key = master_key();
+    let owner = account_address(&key, &account);
+    let deposit = QueuedSplDeposit {
+        account,
+        mint: SPL_REPLAY_MINT,
+        address: associated_token_address(&owner, &SPL_REPLAY_MINT),
+        balance: amount + SPL_REPLAY_DEPOSIT_FEE,
+        fee: SPL_REPLAY_DEPOSIT_FEE,
+    };
+    let sweep = read_state(|state| {
+        let token = state.supported_spl_token(&deposit.mint).unwrap();
+        SplSweep::plan(deposit_id, deposit.clone(), token, &key).unwrap()
+    });
+    let signature = signature(index);
+    record(EventType::QueuedSplDeposit {
+        deposit_id,
+        account,
+        mint: deposit.mint,
+        address: deposit.address,
+        balance: deposit.balance,
+        fee: deposit.fee,
+    });
+    record(EventType::SubmittedTransaction {
+        signature,
+        message: sweep.sweep_message(solana_hash::Hash::default()).into(),
+        signers: sweep.signers().to_vec(),
+        purpose: TransactionPurpose::SweepSplDeposit {
+            deposit_id,
+            block_height: BlockHeight::new(0),
+        },
+    });
+    record(EventType::SucceededTransaction { signature });
+    record(EventType::CreditedSplSweep {
+        signature,
+        lamports_spent: SPL_SWEEP_TRANSACTION_FEE,
+        deposit_id,
+        amount_to_mint: deposit.amount_to_mint(),
+    });
+    record(EventType::MintedSweptSplDeposit {
+        deposit_id,
+        mint_block_index: deposit_id.into(),
+    });
+}
+
+fn record_spl_withdrawal(index: usize) {
+    let cksol_burn_block_index = LedgerBurnIndex::from(index as u64 + 2);
+    let account = account(index);
+    let terms = read_state(|state| {
+        let token = state.supported_spl_token(&SPL_REPLAY_MINT).unwrap();
+        SplWithdrawalRequestTerms {
+            account,
+            mint: token.mint,
+            ledger_id: token.ledger_id,
+            address: account_address(&master_key(), &account),
+            amount: SPL_REPLAY_TOKEN_AMOUNT,
+            token_fee: token.withdrawal_fee_token,
+            fee: state.spl_withdrawal_fee(),
+            rent_reserve: state.spl_withdrawal_rent_reserve(),
+        }
+    });
+    let rent_spent = terms.rent_reserve;
+    record(EventType::AcceptedSplWithdrawalRequest(
+        SplWithdrawalRequest {
+            terms,
+            cksol_burn_block_index,
+            ckspl_burn_block_index: LedgerBurnIndex::from(index as u64 + 1),
+        },
+    ));
+
+    let nonce_account = nonce_account();
+    record(EventType::CreatedSplWithdrawalTransaction {
+        cksol_burn_block_index,
+        nonce_account,
+        nonce_value: nonce_value(index + 1),
+    });
+    let message = read_state(|state| {
+        let created = &state.created_spl_withdrawal_txs()[&nonce_account];
+        state
+            .bound_spl_withdrawal_message(&nonce_account, created)
+            .unwrap()
+    });
+    let signature = signature(index + SPL_REPLAY_OPERATIONS + 1);
+    record(EventType::SubmittedTransaction {
+        signature,
+        message: message.into(),
+        signers: vec![Signer::Minter],
+        purpose: TransactionPurpose::SplWithdrawal {
+            cksol_burn_block_index,
+        },
+    });
+    // The destination ATA is created and uses the full rent reserve, so no refund is due.
+    record(EventType::SucceededSplWithdrawalTransaction {
+        signature,
+        lamports_spent: FEE_PER_SIGNATURE + rent_spent,
+        rent_spent,
+    });
+}
+
+/// Measures 100 successful SPL deposits (five events each plus the funding prefix).
+#[bench(raw)]
+fn post_upgrade_100_spl_deposits() -> canbench_rs::BenchResult {
+    setup_spl_replay();
+    for index in 0..SPL_REPLAY_OPERATIONS {
+        record_spl_deposit(index, SPL_REPLAY_TOKEN_AMOUNT);
+    }
+    assert_eq!(total_event_count(), 10 + 5 * SPL_REPLAY_OPERATIONS as u64);
+    reset_state();
+
+    let result = canbench_rs::bench_fn(|| {
+        init_once_state(with_event_iter(|events| replay_events(events)));
+    });
+    read_state(|state| assert_eq!(state.spl_deposits().minted().len(), SPL_REPLAY_OPERATIONS));
+    result
+}
+
+/// Measures 100 successful SPL withdrawals (four events each plus funding and one seed deposit).
+#[bench(raw)]
+fn post_upgrade_100_spl_withdrawals() -> canbench_rs::BenchResult {
+    setup_spl_replay();
+    record_spl_deposit(0, SPL_REPLAY_TOKEN_AMOUNT * SPL_REPLAY_OPERATIONS as u64);
+    for index in 0..SPL_REPLAY_OPERATIONS {
+        record_spl_withdrawal(index);
+    }
+    assert_eq!(total_event_count(), 15 + 4 * SPL_REPLAY_OPERATIONS as u64);
+    reset_state();
+
+    let result = canbench_rs::bench_fn(|| {
+        init_once_state(with_event_iter(|events| replay_events(events)));
+    });
+    read_state(|state| {
+        assert_eq!(
+            state.successful_spl_withdrawal_requests().len(),
+            SPL_REPLAY_OPERATIONS
+        );
+    });
+    result
 }

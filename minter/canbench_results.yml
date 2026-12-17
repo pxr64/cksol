@@ -6,4 +6,18 @@ benches:
       heap_increase: 0
       stable_memory_increase: 0
     scopes: {}
+  post_upgrade_100_spl_deposits:
+    total:
+      calls: 1
+      instructions: 471830892
+      heap_increase: 0
+      stable_memory_increase: 0
+    scopes: {}
+  post_upgrade_100_spl_withdrawals:
+    total:
+      calls: 1
+      instructions: 169983021
+      heap_increase: 0
+      stable_memory_increase: 0
+    scopes: {}
 version: 0.6.0
