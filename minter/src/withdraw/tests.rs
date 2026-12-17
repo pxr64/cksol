@@ -710,6 +710,7 @@ mod process_pending_withdrawals_tests {
                     minimum_deposit_amount: 1,
                     deposit_fee: 10,
                     deposits_paused: false,
+                    withdrawal_fee_token: None,
                 }]),
                 ..Default::default()
             }));
@@ -900,7 +901,8 @@ mod process_pending_withdrawals_tests {
                 .map(|(_, tx)| match tx {
                     MinterTransaction::Withdrawal { nonce_account, .. } => *nonce_account,
                     MinterTransaction::SweepDeposit { .. }
-                    | MinterTransaction::SweepSplDeposit { .. } => {
+                    | MinterTransaction::SweepSplDeposit { .. }
+                    | MinterTransaction::SplWithdrawal { .. } => {
                         panic!("expected a withdrawal transaction, got {tx:?}")
                     }
                 })
