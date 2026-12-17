@@ -1643,6 +1643,7 @@ pub mod arb {
     }
 
     pub fn arb_event_type() -> impl Strategy<Value = EventType> {
+        use cksol_types_internal::event::OperatingRefillQuarantineReason;
         prop_oneof![
             arb_init_args().prop_map(EventType::Init),
             arb_upgrade_args().prop_map(EventType::Upgrade),
@@ -1778,7 +1779,18 @@ pub mod arb {
                     burn_block_index,
                 }
             }),
-            any::<u64>().prop_map(|refill_id| EventType::QuarantinedOperatingRefill { refill_id }),
+            (
+                any::<u64>(),
+                prop::sample::select(vec![
+                    OperatingRefillQuarantineReason::Rejected,
+                    OperatingRefillQuarantineReason::TooOld,
+                    OperatingRefillQuarantineReason::DeduplicationExpired,
+                    OperatingRefillQuarantineReason::RejectedAfterRetry,
+                ]),
+            )
+                .prop_map(|(refill_id, reason)| {
+                    EventType::QuarantinedOperatingRefill { refill_id, reason }
+                }),
         ]
     }
 

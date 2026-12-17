@@ -2,6 +2,7 @@ use crate::{
     runtime::CanisterRuntime,
     state::event::{Event, EventType},
 };
+use cksol_types_internal::event::OperatingRefillQuarantineReason;
 use ic_stable_structures::{
     DefaultMemoryImpl, StableLog,
     memory_manager::{MemoryId, MemoryManager, VirtualMemory},
@@ -109,6 +110,17 @@ impl OperatingRefillErrorReason {
             Self::CreatedInFuture => "created_in_future",
             Self::LedgerError => "ledger_error",
             Self::CallError => "call_error",
+        }
+    }
+}
+
+impl From<OperatingRefillQuarantineReason> for OperatingRefillErrorReason {
+    fn from(reason: OperatingRefillQuarantineReason) -> Self {
+        match reason {
+            OperatingRefillQuarantineReason::Rejected
+            | OperatingRefillQuarantineReason::RejectedAfterRetry => Self::Rejected,
+            OperatingRefillQuarantineReason::TooOld => Self::TooOld,
+            OperatingRefillQuarantineReason::DeduplicationExpired => Self::DeduplicationExpired,
         }
     }
 }

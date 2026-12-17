@@ -15,6 +15,25 @@ pub struct Event {
     pub payload: EventType,
 }
 
+/// Why a recorded operating refill needs manual resolution.
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, CandidType, Deserialize, minicbor::Decode, minicbor::Encode,
+)]
+pub enum OperatingRefillQuarantineReason {
+    /// The ledger rejected the first burn attempt.
+    #[n(0)]
+    Rejected,
+    /// The ledger no longer accepts requests with the recorded timestamp.
+    #[n(1)]
+    TooOld,
+    /// The minter stopped retrying after the ledger's deduplication window.
+    #[n(2)]
+    DeduplicationExpired,
+    /// The ledger rejected a retry, but an earlier attempt may have succeeded.
+    #[n(3)]
+    RejectedAfterRetry,
+}
+
 /// The type of a minter event.
 #[derive(Clone, Debug, PartialEq, CandidType, Deserialize)]
 pub enum EventType {
@@ -165,7 +184,10 @@ pub enum EventType {
         burn_block_index: u64,
     },
     /// The unresolved intent remains reserved for manual ledger reconciliation.
-    QuarantinedOperatingRefill { refill_id: u64 },
+    QuarantinedOperatingRefill {
+        refill_id: u64,
+        reason: OperatingRefillQuarantineReason,
+    },
     /// Captured terms of one manually queued SPL deposit.
     QueuedSplDeposit {
         /// Sequence number independent of SOL deposit IDs.

@@ -14,7 +14,7 @@ use crate::{
 use candid::Principal;
 use canlog::log;
 use cksol_types::{BurnMemo, Memo};
-use cksol_types_internal::log::Priority;
+use cksol_types_internal::{event::OperatingRefillQuarantineReason, log::Priority};
 use icrc_ledger_types::icrc1::{
     account::Account,
     transfer::{TransferArg, TransferError},
@@ -51,7 +51,7 @@ pub async fn refill_operating_balance<R: CanisterRuntime>(runtime: R) {
     };
     if let Some(pending) = read_state(|s| s.operating_balance().pending()) {
         if !pending.quarantined {
-            burn_refill(&runtime, pending).await;
+            burn_refill(&runtime, pending, false).await;
         }
         return;
     }
@@ -107,17 +107,21 @@ pub async fn refill_operating_balance<R: CanisterRuntime>(runtime: R) {
         },
     );
     let pending = read_state(|s| s.operating_balance().pending().unwrap());
-    burn_refill(&runtime, pending).await;
+    burn_refill(&runtime, pending, true).await;
 }
 
-async fn burn_refill<R: CanisterRuntime>(runtime: &R, pending: PendingOperatingRefill) {
+async fn burn_refill<R: CanisterRuntime>(
+    runtime: &R,
+    pending: PendingOperatingRefill,
+    first_attempt: bool,
+) {
     let refill_id = pending.refill_id;
     let age = Duration::from_nanos(runtime.time().saturating_sub(pending.created_at_time));
     if age > LEDGER_DEDUPLICATION_WINDOW {
         quarantine(
             runtime,
             refill_id,
-            OperatingRefillErrorReason::DeduplicationExpired,
+            OperatingRefillQuarantineReason::DeduplicationExpired,
         );
         return;
     }
@@ -132,7 +136,7 @@ async fn burn_refill<R: CanisterRuntime>(runtime: &R, pending: PendingOperatingR
             .to_u64()
             .expect("BUG: ledger block index exceeds u64"),
         Ok(Err(TransferError::TooOld)) => {
-            quarantine(runtime, refill_id, OperatingRefillErrorReason::TooOld);
+            quarantine(runtime, refill_id, OperatingRefillQuarantineReason::TooOld);
             return;
         }
         Ok(Err(
@@ -141,7 +145,12 @@ async fn burn_refill<R: CanisterRuntime>(runtime: &R, pending: PendingOperatingR
             | TransferError::InsufficientFunds { .. },
         )) => {
             // These rejections are unexpected. Stop new refills until the cause is resolved.
-            quarantine(runtime, refill_id, OperatingRefillErrorReason::Rejected);
+            let reason = if first_attempt {
+                OperatingRefillQuarantineReason::Rejected
+            } else {
+                OperatingRefillQuarantineReason::RejectedAfterRetry
+            };
+            quarantine(runtime, refill_id, reason);
             return;
         }
         Ok(Err(error)) => {
@@ -195,12 +204,18 @@ fn record_event<R: CanisterRuntime>(runtime: &R, event: EventType) {
     mutate_state(|s| process_event(s, event, runtime));
 }
 
-fn quarantine<R: CanisterRuntime>(runtime: &R, refill_id: u64, reason: OperatingRefillErrorReason) {
-    record_operating_refill_error(reason);
+fn quarantine<R: CanisterRuntime>(
+    runtime: &R,
+    refill_id: u64,
+    reason: OperatingRefillQuarantineReason,
+) {
+    record_operating_refill_error(reason.into());
     log!(
         Priority::Error,
-        "Quarantining operating refill {refill_id}: {}; inspect the ledger before manual resolution",
-        reason.label()
+        "Quarantining operating refill {refill_id}: {reason:?}"
     );
-    record_event(runtime, EventType::QuarantinedOperatingRefill { refill_id });
+    record_event(
+        runtime,
+        EventType::QuarantinedOperatingRefill { refill_id, reason },
+    );
 }

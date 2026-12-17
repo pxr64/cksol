@@ -282,7 +282,10 @@ async fn should_quarantine_first_attempt_rejections_and_block_new_refills() {
         let events_before = with_event_iter(|events| events.collect::<Vec<_>>());
         assert!(matches!(
             events_before.last().unwrap().payload,
-            EventType::QuarantinedOperatingRefill { refill_id: 0 }
+            EventType::QuarantinedOperatingRefill {
+                refill_id: 0,
+                reason: OperatingRefillQuarantineReason::Rejected
+            }
         ));
 
         // Repeated timer ticks must not retry the burn or create another intent.
@@ -326,6 +329,13 @@ async fn should_quarantine_a_rejection_after_unknown_outcome() {
     refill_operating_balance(retry).await;
     assert!(pending().quarantined);
     assert_eq!(errors(OperatingRefillErrorReason::Rejected), 1);
+    assert!(with_event_iter(|events| matches!(
+        events.last().unwrap().payload,
+        EventType::QuarantinedOperatingRefill {
+            refill_id: 0,
+            reason: OperatingRefillQuarantineReason::RejectedAfterRetry,
+        }
+    )));
     assert_metrics(&[
         "operating_refill_pending 1 ",
         "operating_refill_quarantined 1 ",
@@ -364,6 +374,16 @@ async fn should_quarantine_expired_or_too_old_burns_without_new_arguments() {
             usize::from(!expires_locally)
         );
         assert_eq!(errors(reason), quarantines + 1);
+        let expected_reason = if expires_locally {
+            OperatingRefillQuarantineReason::DeduplicationExpired
+        } else {
+            OperatingRefillQuarantineReason::TooOld
+        };
+        assert!(with_event_iter(|events| matches!(
+            events.last().unwrap().payload,
+            EventType::QuarantinedOperatingRefill { refill_id: 0, reason }
+                if reason == expected_reason
+        )));
         assert_eq!(
             pending(),
             PendingOperatingRefill {

@@ -7,7 +7,7 @@ use crate::{
 };
 use ::candid::Principal;
 use cksol_types::{DepositSolId, DepositSplId, SplRefundKind};
-use cksol_types_internal::{InitArgs, UpgradeArgs};
+use cksol_types_internal::{InitArgs, UpgradeArgs, event::OperatingRefillQuarantineReason};
 use derive_more::From;
 use ic_ed25519::PublicKey;
 use ic_stable_structures::{Storable, storable::Bound};
@@ -337,6 +337,8 @@ pub enum EventType {
     QuarantinedOperatingRefill {
         #[n(0)]
         refill_id: u64,
+        #[n(1)]
+        reason: OperatingRefillQuarantineReason,
     },
     /// The token burn succeeded and the withdrawal was accepted for processing.
     #[n(24)]

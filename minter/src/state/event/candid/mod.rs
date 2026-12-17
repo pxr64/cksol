@@ -181,8 +181,8 @@ impl From<EventType> for CandidEventType {
                 refill_id,
                 burn_block_index,
             },
-            EventType::QuarantinedOperatingRefill { refill_id } => {
-                CandidEventType::QuarantinedOperatingRefill { refill_id }
+            EventType::QuarantinedOperatingRefill { refill_id, reason } => {
+                CandidEventType::QuarantinedOperatingRefill { refill_id, reason }
             }
             EventType::Init(args) => CandidEventType::Init(args),
             EventType::Upgrade(args) => CandidEventType::Upgrade(args),
@@ -522,8 +522,8 @@ impl TryFrom<CandidEventType> for EventType {
                 refill_id,
                 burn_block_index,
             },
-            CandidEventType::QuarantinedOperatingRefill { refill_id } => {
-                EventType::QuarantinedOperatingRefill { refill_id }
+            CandidEventType::QuarantinedOperatingRefill { refill_id, reason } => {
+                EventType::QuarantinedOperatingRefill { refill_id, reason }
             }
             CandidEventType::Init(args) => EventType::Init(args),
             CandidEventType::Upgrade(args) => EventType::Upgrade(args),
