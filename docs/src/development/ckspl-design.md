@@ -101,6 +101,8 @@ The sweep timer runs every minute and selects at most five deposits per round. S
 
 The treasury ATA is created before token registration, not by a sweep. Deposit ATAs are left open after sweeping. A submission error does not by itself prove that the transaction failed; the recorded sweep remains under observation.
 
+If the treasury ATA is frozen, sweeps fail in preflight and deposits are dropped when they expire. Operators can use `deposits_paused` to stop new requests for that mint.
+
 #### 3.1.3. Finalization and Minting
 
 SOL and SPL sweeps share the status monitor. It reads a finalized block-height snapshot, then calls `getSignatureStatuses` with history search. An unknown signature expires only when it is more than 150 blocks old. A failed call or a reply of the wrong length gives no evidence of expiry. Above 2,560 in-flight sweeps, status selection rotates across rounds.
@@ -218,13 +220,15 @@ flowchart TD
 
 If the mint's freeze authority freezes the treasury ATA, withdrawals for that mint fail on-chain and follow the same remint and refund path. The minter still keeps the ckSOL service fee, and these failures do not trigger an automatic halt. A per-token withdrawal pause is future work.
 
+A frozen treasury ATA also blocks deposits. `deposit_spl` can accept a request and charge cycles because it does not check the treasury. The sweep fails in preflight and the deposit is dropped when it expires. The tokens stay in the deposit ATA. Operators can set `deposits_paused` for the mint until the treasury is usable again.
+
 **Outcome is unknown.** The nonce and reservations remain held. An RPC error does not cause reimbursement or a replacement transaction with another nonce.
 
 Token remints and ckSOL refunds are separate obligations on separate ledgers. Both use the shared mint helper with fixed retry arguments. Temporary errors remain pending, duplicate replies complete the obligation, and unsafe retries are quarantined for manual resolution.
 
 #### 3.2.4. Automatic SPL Halt
 
-A successful withdrawal can reveal that destination rent is higher than expected. The minter compares actual rent with the larger of the captured and current reserves. If it exceeds both and SPL withdrawals are not already halted, that round records only `HaltedSplWithdrawals`. A later round attempts settlement. A trap in that later settlement cannot undo the earlier halt.
+A successful withdrawal can reveal that destination rent is higher than expected. The minter compares actual rent with the larger of the captured and current reserves. If it exceeds both and SPL withdrawals are not already halted, that round records only `HaltedSplWithdrawals`. A later round attempts settlement. The halt is already recorded and stays in effect while settlement waits.
 
 While halted, new requests return `WithdrawalsHalted` before either burn. Calls whose burns already began may finish acceptance and wait. Queued and created SPL transactions are held; transactions already signing may finish and broadcast. Held transactions do not consume signing-round capacity, but they keep their nonce bindings. SOL withdrawals can proceed when funds and a free nonce are available.
 
@@ -232,7 +236,7 @@ A held transaction keeps its nonce account until the resume. If held transaction
 
 Sent transactions, remints and refunds continue to be processed. Only an upgrade with `spl_withdrawals_halted = opt false` resumes new SPL processing. `opt true` halts it manually; omission preserves the state. A refill does not clear the halt.
 
-Held requests retain their captured reserve. Raising the reserve requires a code upgrade, and a resume does not increase the amount already burned. If excess rent exceeds the tracked unreserved SOL balance, settlement can still trap until funds permit reconciliation. The halt remains set. Deficit reconciliation and refunds for held requests are separate future work.
+Held requests retain their captured reserve. Raising the reserve requires a code upgrade, and a resume does not increase the amount already burned. If the unreserved SOL balance cannot cover the excess rent, settlement waits until new SOL funding, such as a credited SOL sweep, covers the cost. The withdrawal remains in flight and counts under `undecided_withdrawal_transactions{reason="unresolved_outcome"}`. The halt remains set. Refunds for held requests are future work.
 
 ### 3.3. Fees and Minimum Amounts
 
