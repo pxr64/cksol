@@ -446,7 +446,7 @@ The minter adds these metrics to its `/metrics` endpoint. Counters marked "since
 | `operating_refill_pending`, `operating_refill_quarantined` | gauge | State of the current refill intent |
 | `operating_refills_completed` | counter | Refill burns that completed, including deduplicated burns |
 | `operating_refill_errors{reason}` | counter, since upgrade | Refill errors |
-| `operating_top_up_balance`, `operating_top_up_balance_known`, `operating_top_up_balance_read_timestamp_seconds`, `operating_top_up_underfunded` | gauge | Last-read ckSOL balance of the top-up account, whether and when it was read, and whether it cannot fund a full refill |
+| `operating_top_up_balance`, `operating_top_up_balance_known`, `operating_top_up_balance_read_timestamp_seconds`, `operating_top_up_underfunded` | gauge | Last-read ckSOL balance of the top-up account, whether and when it was read, and whether it falls short of the target plus any operating shortfall |
 
 `spl_withdrawals_halted` and any non-zero quarantine gauge need an operator. The rent counters update when a withdrawal settles, so they can lag behind the halt gauge by one finalization round.
 
