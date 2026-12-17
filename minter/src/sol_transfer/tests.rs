@@ -249,7 +249,7 @@ mod batch_withdrawal_tests {
         )
         .expect("the message fits within the transaction size limit");
 
-        let transaction = sign_batch_withdrawal_message(&minter_signing_once(), message.clone())
+        let transaction = sign_withdrawal_message(&minter_signing_once(), message.clone())
             .await
             .expect("signing should succeed");
 
@@ -274,7 +274,7 @@ mod batch_withdrawal_tests {
             ),
         )]));
 
-        let result = sign_batch_withdrawal_message(&runtime, message).await;
+        let result = sign_withdrawal_message(&runtime, message).await;
 
         assert!(result.is_err());
     }

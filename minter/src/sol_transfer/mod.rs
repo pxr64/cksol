@@ -118,7 +118,7 @@ pub fn build_nonce_message(
 }
 
 /// Signs the given withdrawal message with the minter's master key.
-pub async fn sign_batch_withdrawal_message<R: CanisterRuntime>(
+pub async fn sign_withdrawal_message<R: CanisterRuntime>(
     runtime: &R,
     message: Message,
 ) -> Result<Transaction, CreateTransferError> {
