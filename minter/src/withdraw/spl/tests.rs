@@ -617,19 +617,6 @@ mod token_burn {
         });
         assert_replay();
     }
-
-    #[tokio::test]
-    #[should_panic(expected = "BUG: unexpected ckSPL burn error")]
-    async fn should_reject_an_unexpected_duplicate_token_burn_reply() {
-        let token = setup();
-        let request = withdrawal_terms(&token);
-        let runtime = TestCanisterRuntime::new().add_stub_response(Err::<Nat, _>(
-            TransferFromError::Duplicate {
-                duplicate_of: 7_u64.into(),
-            },
-        ));
-        let _ = burn_withdrawal_amount(&runtime, 42.into(), &request).await;
-    }
 }
 
 mod fee_reimbursements {
@@ -779,11 +766,12 @@ mod fee_reimbursements {
         assert_replay();
     }
 
-    #[test]
-    fn should_keep_unexpected_ledger_errors_out_of_the_refund_queue() {
+    #[tokio::test]
+    async fn should_return_the_cksol_burn_index_without_refunding_an_unexpected_token_burn_reply() {
         let token = setup();
+        let request = withdrawal_terms(&token);
         let events_before = EventsAssert::from_recorded();
-        for error in [
+        let errors = [
             TransferFromError::BadFee {
                 expected_fee: 1_u64.into(),
             },
@@ -792,14 +780,30 @@ mod fee_reimbursements {
             TransferFromError::Duplicate {
                 duplicate_of: 1_u64.into(),
             },
-        ] {
-            schedule_withdrawal_fee_reimbursement(
-                &TestCanisterRuntime::new(),
-                42.into(),
-                &withdrawal_terms(&token),
-                CKSOL_BURN_AMOUNT,
-                &SplBurnError::TransferFrom(error),
-                LEDGER_FEE,
+        ];
+        for (index, error) in errors.into_iter().enumerate() {
+            let cksol_burn_block_index = 42 + index as u64;
+            let runtime = TestCanisterRuntime::new()
+                .add_stub_response(burned(cksol_burn_block_index))
+                .add_stub_response(Err::<Nat, _>(error))
+                .add_times([999; 10]);
+
+            assert_eq!(
+                withdraw_request(&runtime, &request).await,
+                Err(WithdrawSplError::CkSplLedgerError {
+                    cksol_burn_block_index,
+                    error: LedgerError::TemporarilyUnavailable(format!(
+                        "{} burn outcome is unknown. Check the token ledger using the ckSOL burn block index before retrying.",
+                        token.symbol
+                    )),
+                })
+            );
+            let calls = runtime.sent_update_calls();
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[1].canister_id, token.ledger_id);
+            assert_eq!(
+                calls[1].single_arg::<TransferFromArgs>().memo,
+                Some(Memo::spl_convert(cksol_burn_block_index, request.address).into())
             );
         }
         assert_nothing_recorded(events_before);

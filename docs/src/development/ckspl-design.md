@@ -170,7 +170,7 @@ sequenceDiagram
 | Token burn call fails to execute or is rejected, or the ledger returns temporary unavailability or a generic ledger error | Queue a refund of the full burned ckSOL amount |
 | The token burn reply cannot be decoded | The burn outcome is unknown. No withdrawal or automatic refund is recorded. Check the token ledger for the `SplConvert` memo with the returned ckSOL burn index before retrying |
 | Token burn returns insufficient funds, insufficient allowance or `BadBurn` | Queue a refund of burned ckSOL minus one ckSOL ledger fee, currently 500 lamports |
-| Token burn returns `BadFee`, `TooOld`, `CreatedInFuture` or `Duplicate` | Trap as an unexpected ledger response; no automatic refund is recorded by this path |
+| Token burn returns `BadFee`, `TooOld`, `CreatedInFuture` or `Duplicate` | Log the unexpected reply and return `CkSplLedgerError` with the ckSOL burn index. No withdrawal or automatic refund is recorded. Check the token ledger for the `SplConvert` memo before retrying |
 
 The 500 lamports are a constant of the minter, `CKSOL_LEDGER_TRANSACTION_FEE`. The minter does not read the fee from the ckSOL ledger, so a change of the ledger fee needs a code upgrade.
 
