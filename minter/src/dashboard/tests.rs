@@ -90,6 +90,12 @@ fn should_display_operating_balance_and_top_up_account_without_a_pending_refill(
     };
     DashboardAssert::assert_that(dashboard())
         .has_string_value("#operating-balance-amount > td", "0", "operating balance")
+        .has_string_value("#operating-shortfall > td", "0", "operating shortfall")
+        .has_string_value(
+            "#spl-withdrawals-halted > td",
+            "false",
+            "SPL withdrawals active",
+        )
         .has_string_value("#operating-refill-enabled > td", "true", "refill enabled")
         .has_string_value("#operating-low-water-mark > td", "0.01", "low-water mark")
         .has_string_value("#operating-target > td", "0.1", "refill target")
@@ -133,6 +139,7 @@ fn should_display_credited_operating_funds_and_changed_refill_configuration() {
                     low_water_mark: 2_000_000,
                     target: 5_000_000,
                 }),
+                spl_withdrawals_halted: Some(true),
                 ..Default::default()
             }),
         ] {
@@ -156,6 +163,11 @@ fn should_display_credited_operating_funds_and_changed_refill_configuration() {
             "changed low-water mark",
         )
         .has_string_value("#operating-target > td", "0.005", "changed target")
+        .has_string_value(
+            "#spl-withdrawals-halted > td",
+            "true",
+            "SPL withdrawals halted",
+        )
         .has_no_elements_matching("#pending-operating-refill");
 }
 

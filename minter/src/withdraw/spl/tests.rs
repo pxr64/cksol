@@ -4139,6 +4139,17 @@ mod settlement {
                     assert!(metrics.contains(&line), "missing {line} in {metrics}");
                 }
             }
+
+            let dashboard = read_state(|state| {
+                crate::dashboard::DashboardTemplate::from_state(
+                    state,
+                    TestCanisterRuntime::new().canister_self(),
+                    crate::utils::timed_sized_map::Timestamp::from_nanos(0),
+                    Default::default(),
+                )
+            });
+            assert_eq!(dashboard.operating_shortfall, "0.000000007");
+            assert!(dashboard.spl_withdrawals_halted);
         }
     }
 }
