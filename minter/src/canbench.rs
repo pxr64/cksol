@@ -107,10 +107,25 @@ fn record(event: EventType) {
 }
 
 fn queue_and_sweep(deposit_id: u64, account_index: usize, amount: u64, sig: Signature) {
-    let account = account(account_index);
+    queue_and_sweep_from(
+        deposit_id,
+        account(account_index),
+        deposit_address(account_index),
+        amount,
+        sig,
+    );
+}
+
+fn queue_and_sweep_from(
+    deposit_id: u64,
+    account: Account,
+    address: Address,
+    amount: u64,
+    sig: Signature,
+) {
     let deposit = QueuedDeposit {
         account,
-        address: deposit_address(account_index),
+        address,
         balance: DepositBalance::new(amount + RENT_EXEMPTION_THRESHOLD)
             .expect("BUG: the balance covers the rent exemption threshold"),
         origin: DepositOrigin::Manual,
@@ -142,12 +157,16 @@ fn deposit_address(account_index: usize) -> solana_address::Address {
     solana_address::Address::from(bytes)
 }
 
-fn accept_and_submit_withdrawal(account_index: usize, burn_index: u64, sig: Signature) {
+fn accept_and_submit_withdrawal(
+    account_index: usize,
+    burn_index: u64,
+    destination: [u8; 32],
+    sig: Signature,
+) {
     const WITHDRAWAL_FEE: u64 = 5_000_000;
     const WITHDRAWAL_AMOUNT: u64 = 10_000_000;
     const AMOUNT_TO_TRANSFER: u64 = WITHDRAWAL_AMOUNT - WITHDRAWAL_FEE;
 
-    let destination = [0u8; 32];
     let burn_indices = vec![LedgerBurnIndex::from(burn_index)];
     record(EventType::AcceptedWithdrawalRequest(WithdrawalRequest {
         account: account(account_index),
@@ -234,7 +253,7 @@ fn setup_10k_events() {
     for i in 0..500 {
         let sig = signature(INDEX_OFFSET_WITHDRAWAL + i);
 
-        accept_and_submit_withdrawal(i, i as u64, sig);
+        accept_and_submit_withdrawal(i, i as u64, [0; 32], sig);
         record(EventType::SucceededTransaction { signature: sig });
     }
 
@@ -281,10 +300,15 @@ const SPL_REPLAY_MINT: Address = Address::new_from_array([0xA5; 32]);
 const SPL_REPLAY_TOKEN_AMOUNT: u64 = 10_000_000;
 const SPL_REPLAY_DEPOSIT_FEE: u64 = 1_000;
 const SPL_REPLAY_WITHDRAWAL_FEE: u64 = 2_000;
+const FUNDING_EVENTS: u64 = 10;
+const MIXED_REPLAY_ROUNDS: usize = 555;
+// One SOL deposit, SPL deposit, SOL withdrawal and SPL withdrawal.
+const EVENTS_PER_MIXED_ROUND: u64 = 5 + 5 + 4 + 4;
+const MIXED_ROUNDS_PER_BATCH: usize = 50;
 
 /// Initializes the minter, funds main and operating SOL through recorded events,
 /// and registers one mint. This gives both cases the same ten-event prefix.
-fn setup_spl_replay() {
+fn setup_spl_replay(sweep_count: usize, funding_signature: Signature) {
     reset_events();
     reset_state();
     lifecycle::init(init_args(), IcCanisterRuntime::new());
@@ -294,28 +318,10 @@ fn setup_spl_replay() {
         chain_code: key.chain_code,
     });
 
-    let funding_signature = signature(SPL_REPLAY_OPERATIONS);
-    let funding_amount = 10_000_000_000;
-    let amount_received = funding_amount - FEE_PER_SIGNATURE;
-    queue_and_sweep(0, 0, funding_amount, funding_signature);
-    record(EventType::SucceededTransaction {
-        signature: funding_signature,
-    });
-    record(EventType::CreditedSweep {
-        signature: funding_signature,
-        amount_received,
-        mints: vec![CreditedDeposit {
-            deposit_id: 0,
-            amount_to_mint: amount_received,
-        }],
-    });
-    record(EventType::MintedSweptDeposit {
-        deposit_id: 0,
-        mint_block_index: 0.into(),
-    });
+    record_sol_deposit(0, 0, 10_000_000_000, funding_signature);
     record(EventType::RequestedOperatingRefill {
         refill_id: 0,
-        amount: SPL_SWEEP_TRANSACTION_FEE * SPL_REPLAY_OPERATIONS as u64,
+        amount: SPL_SWEEP_TRANSACTION_FEE * sweep_count as u64,
         created_at_time: 0,
     });
     record(EventType::CompletedOperatingRefill {
@@ -336,10 +342,30 @@ fn setup_spl_replay() {
         }]),
         ..Default::default()
     }));
-    assert_eq!(total_event_count(), 10);
+    assert_eq!(total_event_count(), FUNDING_EVENTS);
 }
 
-fn record_spl_deposit(index: usize, amount: u64) {
+fn record_sol_deposit(deposit_id: u64, mint_block_index: u64, amount: u64, signature: Signature) {
+    let account = account(deposit_id as usize);
+    let address = account_address(&master_key(), &account);
+    let amount_received = amount - FEE_PER_SIGNATURE;
+    queue_and_sweep_from(deposit_id, account, address, amount, signature);
+    record(EventType::SucceededTransaction { signature });
+    record(EventType::CreditedSweep {
+        signature,
+        amount_received,
+        mints: vec![CreditedDeposit {
+            deposit_id,
+            amount_to_mint: amount_received,
+        }],
+    });
+    record(EventType::MintedSweptDeposit {
+        deposit_id,
+        mint_block_index: mint_block_index.into(),
+    });
+}
+
+fn record_spl_deposit(index: usize, mint_block_index: u64, amount: u64, signature: Signature) {
     let deposit_id = index as u64;
     let account = account(index);
     let key = master_key();
@@ -355,7 +381,6 @@ fn record_spl_deposit(index: usize, amount: u64) {
         let token = state.supported_spl_token(&deposit.mint).unwrap();
         SplSweep::plan(deposit_id, deposit.clone(), token, &key).unwrap()
     });
-    let signature = signature(index);
     record(EventType::QueuedSplDeposit {
         deposit_id,
         account,
@@ -382,12 +407,17 @@ fn record_spl_deposit(index: usize, amount: u64) {
     });
     record(EventType::MintedSweptSplDeposit {
         deposit_id,
-        mint_block_index: deposit_id.into(),
+        mint_block_index: mint_block_index.into(),
     });
 }
 
-fn record_spl_withdrawal(index: usize) {
-    let cksol_burn_block_index = LedgerBurnIndex::from(index as u64 + 2);
+fn record_spl_withdrawal(
+    index: usize,
+    cksol_burn_block_index: u64,
+    ckspl_burn_block_index: u64,
+    signature: Signature,
+) {
+    let cksol_burn_block_index = LedgerBurnIndex::from(cksol_burn_block_index);
     let account = account(index);
     let terms = read_state(|state| {
         let token = state.supported_spl_token(&SPL_REPLAY_MINT).unwrap();
@@ -407,7 +437,7 @@ fn record_spl_withdrawal(index: usize) {
         SplWithdrawalRequest {
             terms,
             cksol_burn_block_index,
-            ckspl_burn_block_index: LedgerBurnIndex::from(index as u64 + 1),
+            ckspl_burn_block_index: LedgerBurnIndex::from(ckspl_burn_block_index),
         },
     ));
 
@@ -423,7 +453,6 @@ fn record_spl_withdrawal(index: usize) {
             .bound_spl_withdrawal_message(&nonce_account, created)
             .unwrap()
     });
-    let signature = signature(index + SPL_REPLAY_OPERATIONS + 1);
     record(EventType::SubmittedTransaction {
         signature,
         message: message.into(),
@@ -443,9 +472,14 @@ fn record_spl_withdrawal(index: usize) {
 /// Measures 100 successful SPL deposits (five events each plus the funding prefix).
 #[bench(raw)]
 fn post_upgrade_100_spl_deposits() -> canbench_rs::BenchResult {
-    setup_spl_replay();
+    setup_spl_replay(SPL_REPLAY_OPERATIONS, signature(SPL_REPLAY_OPERATIONS));
     for index in 0..SPL_REPLAY_OPERATIONS {
-        record_spl_deposit(index, SPL_REPLAY_TOKEN_AMOUNT);
+        record_spl_deposit(
+            index,
+            index as u64,
+            SPL_REPLAY_TOKEN_AMOUNT,
+            signature(index),
+        );
     }
     assert_eq!(total_event_count(), 10 + 5 * SPL_REPLAY_OPERATIONS as u64);
     reset_state();
@@ -460,10 +494,20 @@ fn post_upgrade_100_spl_deposits() -> canbench_rs::BenchResult {
 /// Measures 100 successful SPL withdrawals (four events each plus funding and one seed deposit).
 #[bench(raw)]
 fn post_upgrade_100_spl_withdrawals() -> canbench_rs::BenchResult {
-    setup_spl_replay();
-    record_spl_deposit(0, SPL_REPLAY_TOKEN_AMOUNT * SPL_REPLAY_OPERATIONS as u64);
+    setup_spl_replay(SPL_REPLAY_OPERATIONS, signature(SPL_REPLAY_OPERATIONS));
+    record_spl_deposit(
+        0,
+        0,
+        SPL_REPLAY_TOKEN_AMOUNT * SPL_REPLAY_OPERATIONS as u64,
+        signature(0),
+    );
     for index in 0..SPL_REPLAY_OPERATIONS {
-        record_spl_withdrawal(index);
+        record_spl_withdrawal(
+            index,
+            index as u64 + 2,
+            index as u64 + 1,
+            signature(index + SPL_REPLAY_OPERATIONS + 1),
+        );
     }
     assert_eq!(total_event_count(), 15 + 4 * SPL_REPLAY_OPERATIONS as u64);
     reset_state();
@@ -478,4 +522,69 @@ fn post_upgrade_100_spl_withdrawals() -> canbench_rs::BenchResult {
         );
     });
     result
+}
+
+/// Seeds stable storage for the mixed-log integration test. Available only in
+/// the benchmark Wasm, and only the canister controller can call it.
+#[ic_cdk::update(hidden = true)]
+fn seed_mixed_replay_batch() -> u64 {
+    assert!(
+        ic_cdk::api::is_controller(&ic_cdk::api::msg_caller()),
+        "Only the controller can seed the replay fixture"
+    );
+    // The benchmark Wasm starts with an empty log. Setup records the key, funds
+    // one SPL sweep per round, and registers the token. It also clears the log,
+    // so run it only on the first call.
+    if total_event_count() == 0 {
+        // Put the funding sweep before the consecutive signatures used for SOL deposits.
+        setup_spl_replay(MIXED_REPLAY_ROUNDS, signature(INDEX_OFFSET_QUARANTINE));
+    }
+
+    // Count the completed rounds after the funding events to find where to resume.
+    let fixture_events = total_event_count() - FUNDING_EVENTS;
+    assert_eq!(fixture_events % EVENTS_PER_MIXED_ROUND, 0);
+    let start = (fixture_events / EVENTS_PER_MIXED_ROUND) as usize;
+    assert!(start <= MIXED_REPLAY_ROUNDS);
+    // Spread fixture generation across update calls before measuring the upgrade.
+    let end = (start + MIXED_ROUNDS_PER_BATCH).min(MIXED_REPLAY_ROUNDS);
+    for index in start..end {
+        // One SOL mint and two ckSOL burns consume three ckSOL ledger indices.
+        // The SPL mint and burn consume two indices on the separate ckSPL ledger.
+        let sol_mint_index = 2 + 3 * index as u64;
+        let spl_mint_index = 2 * index as u64;
+        // Separate signature ranges keep SOL and SPL transactions unique in the log.
+        let sol_withdrawal_account = INDEX_OFFSET_WITHDRAWAL + index;
+        let sol_withdrawal_signature = signature(sol_withdrawal_account);
+        record_sol_deposit(
+            index as u64 + 1,
+            sol_mint_index,
+            1_000_000_000,
+            signature(INDEX_OFFSET_QUARANTINE + index + 1),
+        );
+        record_spl_deposit(
+            index,
+            spl_mint_index,
+            SPL_REPLAY_TOKEN_AMOUNT,
+            signature(index),
+        );
+        accept_and_submit_withdrawal(
+            sol_withdrawal_account,
+            sol_mint_index + 1,
+            account_address(&master_key(), &account(sol_withdrawal_account)).to_bytes(),
+            sol_withdrawal_signature,
+        );
+        record(EventType::SucceededTransaction {
+            signature: sol_withdrawal_signature,
+        });
+        record_spl_withdrawal(
+            index,
+            sol_mint_index + 2,
+            spl_mint_index + 1,
+            signature(INDEX_OFFSET_DROPPED + index),
+        );
+    }
+    // The test uses this count to decide when the log is ready for the upgrade.
+    let expected = FUNDING_EVENTS + EVENTS_PER_MIXED_ROUND * end as u64;
+    assert_eq!(total_event_count(), expected);
+    expected
 }
