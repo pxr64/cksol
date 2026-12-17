@@ -450,13 +450,11 @@ pub(crate) fn encode_operating_balance_metrics(
                 balance.metric_value(),
                 "Last-read ckSOL top-up balance in lamports.",
             )?;
+            let full_refill = u128::from(config.target) + u128::from(operating.shortfall());
             w.encode_gauge(
                 "operating_top_up_underfunded",
-                u64::from(
-                    config.enabled && balance < config.target,
-                )
-                .metric_value(),
-                "Whether the last-read top-up account cannot fund a full refill from zero to target.",
+                u64::from(config.enabled && u128::from(balance) < full_refill).metric_value(),
+                "Whether the last-read top-up balance falls short of funding the target from zero and covering the operating shortfall.",
             )?;
             w.encode_gauge(
                 "operating_top_up_balance_read_timestamp_seconds",

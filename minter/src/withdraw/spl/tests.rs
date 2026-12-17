@@ -4117,14 +4117,27 @@ mod settlement {
 
             finalize_in_two_rounds(outcome(&signature, Some(rent), true)).await;
 
-            let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
-            read_state(|state| {
-                crate::metrics::encode_operating_balance_metrics(&mut encoder, state)
-            })
-            .unwrap();
-            let metrics = String::from_utf8(encoder.into_inner()).unwrap();
-            for line in ["operating_balance 0 ", "operating_balance_shortfall 7 "] {
-                assert!(metrics.contains(line), "missing {line} in {metrics}");
+            let target = read_state(|state| state.operating_balance().config().target);
+            for (top_up_balance, underfunded) in [(target, 1), (target + 7, 0)] {
+                crate::storage::with_unstable_metrics_mut(|metrics| {
+                    metrics.operating_top_up_balance = Some(crate::storage::TopUpBalanceRead {
+                        balance: top_up_balance,
+                        read_at: 0,
+                    });
+                });
+                let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
+                read_state(|state| {
+                    crate::metrics::encode_operating_balance_metrics(&mut encoder, state)
+                })
+                .unwrap();
+                let metrics = String::from_utf8(encoder.into_inner()).unwrap();
+                for line in [
+                    "operating_balance 0 ".to_string(),
+                    "operating_balance_shortfall 7 ".to_string(),
+                    format!("operating_top_up_underfunded {underfunded} "),
+                ] {
+                    assert!(metrics.contains(&line), "missing {line} in {metrics}");
+                }
             }
         }
     }
