@@ -1,10 +1,13 @@
 use super::*;
 use crate::{
     state::{
-        audit::replay_events,
+        audit::{process_event, replay_events},
         event::{Event, EventType},
     },
-    test_fixtures::valid_init_args,
+    test_fixtures::{
+        runtime::{TEST_CANISTER_ID, TestCanisterRuntime},
+        valid_init_args,
+    },
 };
 use cksol_types_internal::UpgradeArgs;
 use ic_stable_structures::Storable;
@@ -43,6 +46,20 @@ fn update(token: &SplTokenRegistration) -> SplTokenUpdate {
         deposits_paused: None,
         withdrawal_fee_token: None,
     }
+}
+
+#[test]
+#[should_panic(expected = "The minter cannot be its own SPL token ledger")]
+fn should_reject_the_minter_as_the_spl_token_ledger_on_upgrade() {
+    let token = SplTokenRegistration {
+        ledger_id: TEST_CANISTER_ID,
+        ..registration()
+    };
+    process_event(
+        &mut state(),
+        EventType::Upgrade(add(token)),
+        &TestCanisterRuntime::new().with_increasing_time(),
+    );
 }
 
 #[test]

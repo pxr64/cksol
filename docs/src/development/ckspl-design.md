@@ -273,7 +273,7 @@ The initialization and upgrade code enforces these constraints. An upgrade that 
 
 Tokens are registered with `UpgradeArgs.add_spl_tokens`, not a public endpoint or an orchestrator call. Registration supplies the mint, classic program, decimals, ledger ID, symbol, deposit minimum, deposit fee, deposit pause and optional token withdrawal fee.
 
-The minter validates syntax, program, symbols, amount bounds and registry identities without RPC or ledger calls. Each mint is registered once. Ledger IDs cannot be reused or collide with the ckSOL ledger or SOL RPC canister. Mint properties, ledger setup and treasury accounts are checked through the registration checklist, not during the upgrade. An invalid upgrade traps and is rolled back by the IC.
+The minter validates syntax, program, symbols, amount bounds and registry identities without RPC or ledger calls. Each mint is registered once. Ledger IDs cannot be reused or match the minter, the ckSOL ledger or the SOL RPC canister. Mint properties, ledger setup and treasury accounts are checked through the registration checklist, not during the upgrade. An invalid upgrade traps and is rolled back by the IC.
 
 `update_spl_tokens` can change the deposit minimum, deposit fee, deposit pause and token withdrawal fee. Other registration fields stay fixed. Omitted fields retain their values; explicit zero or false sets them. A deposit pause stops new deposits but leaves accepted work and withdrawals active. There is no per-token withdrawal pause.
 
