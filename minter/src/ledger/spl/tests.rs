@@ -60,7 +60,7 @@ async fn should_return_a_call_error_without_retrying() {
 }
 
 #[tokio::test]
-async fn should_return_expected_ledger_errors() {
+async fn should_return_ledger_errors_without_retrying() {
     for error in [
         TransferFromError::InsufficientFunds {
             balance: 10_u64.into(),
@@ -76,22 +76,6 @@ async fn should_return_expected_ledger_errors() {
             error_code: 60_u64.into(),
             message: "ledger error".to_string(),
         },
-    ] {
-        let runtime = TestCanisterRuntime::new().add_stub_response(Err::<Nat, _>(error.clone()));
-
-        assert_eq!(
-            burn_tokens(&runtime).await,
-            Err(SplBurnError::TransferFrom(error))
-        );
-        assert_eq!(runtime.sent_update_calls().len(), 1);
-    }
-}
-
-#[tokio::test]
-async fn should_trap_on_unexpected_ledger_errors_like_ckerc20() {
-    use futures::FutureExt;
-    use std::panic::AssertUnwindSafe;
-    for error in [
         TransferFromError::BadFee {
             expected_fee: 30_u64.into(),
         },
@@ -101,12 +85,10 @@ async fn should_trap_on_unexpected_ledger_errors_like_ckerc20() {
             duplicate_of: 42_u64.into(),
         },
     ] {
-        let runtime = TestCanisterRuntime::new().add_stub_response(Err::<Nat, _>(error));
-        assert!(
-            AssertUnwindSafe(burn_tokens(&runtime))
-                .catch_unwind()
-                .await
-                .is_err()
+        let runtime = TestCanisterRuntime::new().add_stub_response(Err::<Nat, _>(error.clone()));
+        assert_eq!(
+            burn_tokens(&runtime).await,
+            Err(SplBurnError::TransferFrom(error))
         );
         assert_eq!(runtime.sent_update_calls().len(), 1);
     }

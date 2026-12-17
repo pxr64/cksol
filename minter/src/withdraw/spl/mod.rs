@@ -147,12 +147,16 @@ fn ckspl_burn_error(
     ledger: &CkLedger,
 ) -> LedgerError {
     match error {
-        SplBurnError::Call(IcError::CandidDecodeFailed { .. }) => {
-            LedgerError::TemporarilyUnavailable(format!(
-                "{} burn outcome is unknown. Check the token ledger using the ckSOL burn block index before retrying.",
-                ledger.token_symbol
-            ))
-        }
+        SplBurnError::Call(IcError::CandidDecodeFailed { .. })
+        | SplBurnError::TransferFrom(
+            TransferFromError::BadFee { .. }
+            | TransferFromError::TooOld
+            | TransferFromError::CreatedInFuture { .. }
+            | TransferFromError::Duplicate { .. },
+        ) => LedgerError::TemporarilyUnavailable(format!(
+            "{} burn outcome is unknown. Check the token ledger using the ckSOL burn block index before retrying.",
+            ledger.token_symbol
+        )),
         SplBurnError::TransferFrom(TransferFromError::InsufficientFunds { balance }) => {
             LedgerError::InsufficientFunds {
                 balance,
@@ -389,10 +393,16 @@ pub fn schedule_withdrawal_fee_reimbursement<R: CanisterRuntime>(
     cksol_ledger_fee: Lamport,
 ) {
     let reimbursed_amount = match error {
-        SplBurnError::Call(IcError::CandidDecodeFailed { message }) => {
+        SplBurnError::Call(IcError::CandidDecodeFailed { .. })
+        | SplBurnError::TransferFrom(
+            TransferFromError::BadFee { .. }
+            | TransferFromError::TooOld
+            | TransferFromError::CreatedInFuture { .. }
+            | TransferFromError::Duplicate { .. },
+        ) => {
             log!(
                 Priority::Error,
-                "Unknown ckSPL burn outcome for withdrawal {cksol_burn_block_index} on ledger {}: {message}. Check the token ledger before issuing a ckSOL refund.",
+                "Unknown ckSPL burn outcome for withdrawal {cksol_burn_block_index} on ledger {}: {error}. Check the token ledger before issuing a ckSOL refund.",
                 request.ledger_id
             );
             return;
@@ -406,12 +416,6 @@ pub fn schedule_withdrawal_fee_reimbursement<R: CanisterRuntime>(
             | TransferFromError::InsufficientAllowance { .. }
             | TransferFromError::BadBurn { .. },
         ) => cksol_burn_amount.saturating_sub(cksol_ledger_fee),
-        SplBurnError::TransferFrom(
-            TransferFromError::BadFee { .. }
-            | TransferFromError::TooOld
-            | TransferFromError::CreatedInFuture { .. }
-            | TransferFromError::Duplicate { .. },
-        ) => return,
     };
     if reimbursed_amount == 0 {
         return;

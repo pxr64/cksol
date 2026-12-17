@@ -50,14 +50,6 @@ pub async fn burn<R: CanisterRuntime>(
 
     let block_index = match result {
         Ok(Ok(block_index)) => block_index,
-        Ok(Err(
-            error @ (TransferFromError::BadFee { .. }
-            | TransferFromError::TooOld
-            | TransferFromError::CreatedInFuture { .. }
-            | TransferFromError::Duplicate { .. }),
-        )) => {
-            panic!("BUG: unexpected ckSPL burn error: {error:?}")
-        }
         Ok(Err(error)) => return Err(SplBurnError::TransferFrom(error)),
         Err(error) => return Err(SplBurnError::Call(error)),
     };
