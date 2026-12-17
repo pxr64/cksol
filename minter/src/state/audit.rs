@@ -13,6 +13,16 @@ use cksol_types_internal::log::Priority;
 
 /// Records the given event payload in the event log and updates the state to reflect the change.
 pub fn process_event<R: CanisterRuntime>(state: &mut State, payload: EventType, runtime: &R) {
+    // The minter ID is available when applying a new upgrade, outside event replay.
+    if let EventType::Upgrade(args) = &payload
+        && let Some(additions) = &args.add_spl_tokens
+    {
+        let minter_id = runtime.canister_self();
+        assert!(
+            additions.iter().all(|token| token.ledger_id != minter_id),
+            "The minter cannot be its own SPL token ledger"
+        );
+    }
     apply_state_transition(state, &payload, runtime.time());
     storage::record_event(payload, runtime);
 }
