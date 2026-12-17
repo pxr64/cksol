@@ -17,7 +17,7 @@ use crate::{
     numeric::lamports_to_sol,
 };
 use askama::Template;
-use cksol_types_internal::{InitArgs, SolanaNetwork};
+use cksol_types_internal::{InitArgs, SolanaNetwork, event::OperatingRefillQuarantineReason};
 
 fn dashboard() -> DashboardTemplate {
     dashboard_with_pagination(DashboardPaginationParameters::default())
@@ -201,7 +201,10 @@ fn should_display_pending_and_quarantined_operating_refills() {
     mutate_state(|state| {
         process_event(
             state,
-            EventType::QuarantinedOperatingRefill { refill_id: 1 },
+            EventType::QuarantinedOperatingRefill {
+                refill_id: 1,
+                reason: OperatingRefillQuarantineReason::Rejected,
+            },
             &runtime,
         )
     });

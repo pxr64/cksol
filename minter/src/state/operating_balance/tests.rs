@@ -6,7 +6,10 @@ use crate::{
     },
     test_fixtures::valid_init_args,
 };
-use cksol_types_internal::{UpgradeArgs, event::Event as CandidEvent};
+use cksol_types_internal::{
+    UpgradeArgs,
+    event::{Event as CandidEvent, OperatingRefillQuarantineReason},
+};
 use ic_stable_structures::Storable;
 use std::borrow::Cow;
 
@@ -174,7 +177,10 @@ fn should_replay_serialized_refill_events_with_disabled_or_changed_settings() {
             amount: 80,
             created_at_time: 300,
         },
-        EventType::QuarantinedOperatingRefill { refill_id: 1 },
+        EventType::QuarantinedOperatingRefill {
+            refill_id: 1,
+            reason: OperatingRefillQuarantineReason::TooOld,
+        },
     ];
     let events: Vec<_> = events
         .into_iter()
@@ -242,7 +248,13 @@ fn should_keep_refill_event_tags_and_legacy_upgrade_fields() {
                 burn_block_index: 1,
             },
         ),
-        (23, EventType::QuarantinedOperatingRefill { refill_id: 0 }),
+        (
+            23,
+            EventType::QuarantinedOperatingRefill {
+                refill_id: 0,
+                reason: OperatingRefillQuarantineReason::Rejected,
+            },
+        ),
     ];
     for (tag, payload) in payloads {
         let encoded = minicbor::to_vec(&payload).unwrap();

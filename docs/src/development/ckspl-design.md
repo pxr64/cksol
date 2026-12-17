@@ -285,8 +285,8 @@ Refills default to enabled, a low-water mark of 10,000,000 lamports and a target
 
 **Quarantined refill recovery**
 
-1. When `operating_refill_quarantined` is non-zero, read the pending refill's `refill_id`, `amount` and `created_at_time`.
-2. Check the ckSOL ledger history, including archived blocks. Look for a burn from the minter's `0xbeef` top-up subaccount. Match the memo `OperatingRefill { refill_id }`, amount and creation time.
+1. When `operating_refill_quarantined` is non-zero, read the pending refill's `refill_id`, `amount` and `created_at_time` and find the reason in the matching `QuarantinedOperatingRefill` event.
+2. For `Rejected`, the first burn attempt was rejected. Skip the ledger history search and continue to step 4. For `TooOld`, `DeduplicationExpired` or `RejectedAfterRetry`, check the ckSOL ledger history, including archived blocks. Look for a burn from the minter's `0xbeef` top-up subaccount. Match the memo `OperatingRefill { refill_id }`, amount and creation time.
 3. Confirm whether the burn succeeded. If the result is still unknown, keep the refill quarantined.
 4. Prepare a corrective upgrade with recovery code. A configuration change alone cannot resolve the refill.
 5. If the burn succeeded, complete the refill with its ledger block index. Credit the operating balance exactly once. If the burn did not happen, fail the refill without crediting the operating balance.
@@ -309,7 +309,7 @@ Existing event tags and payload encodings stay unchanged. The following tags are
 | 20 | `QuarantinedPendingSplMint` | 0: `deposit_id` |
 | 21 | `RequestedOperatingRefill` | 0: `refill_id`; 1: `amount`; 2: `created_at_time` |
 | 22 | `CompletedOperatingRefill` | 0: `refill_id`; 1: `burn_block_index` |
-| 23 | `QuarantinedOperatingRefill` | 0: `refill_id` |
+| 23 | `QuarantinedOperatingRefill` | 0: `refill_id`; 1: `reason` (0: `Rejected`, 1: `TooOld`, 2: `DeduplicationExpired`, 3: `RejectedAfterRetry`) |
 | 24 | `AcceptedSplWithdrawalRequest` | 0: request, defined below |
 | 25 | `FailedSplWithdrawalRequest` | 0: `cksol_burn_block_index`; 1: `to`; 2: `reimbursed_amount` |
 | 26 | `CreatedSplWithdrawalTransaction` | 0: `cksol_burn_block_index`; 1: `nonce_account`; 2: `nonce_value` |
