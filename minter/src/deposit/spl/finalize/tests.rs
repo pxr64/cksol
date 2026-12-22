@@ -15,8 +15,8 @@ use crate::{
     test_fixtures::{
         DEFAULT_BLOCK_HEIGHT, EventsAssert, account, assert_spl_deposit_metrics,
         confirmed_block_at_height, devnet_sweep, events, finalized_status,
-        init_args_with_nonce_account, init_state, runtime::TestCanisterRuntime,
-        spl_sweep as fixture,
+        init_args_with_nonce_account, init_state, queued_spl_deposit_event,
+        runtime::TestCanisterRuntime, spl_sweep as fixture,
     },
 };
 use cksol_types_internal::{UpgradeArgs, event::Event as CandidEvent};
@@ -62,15 +62,7 @@ fn setup(count: u64) -> Vec<crate::state::SplSweep> {
     let mut sweeps = Vec::new();
     for id in 0..count {
         let sweep = fixture::plan(id);
-        let deposit = sweep.deposit();
-        record(EventType::QueuedSplDeposit {
-            deposit_id: id,
-            account: deposit.account,
-            mint: deposit.mint,
-            address: deposit.address,
-            balance: deposit.balance,
-            fee: deposit.fee,
-        });
+        record(queued_spl_deposit_event(id, sweep.deposit()));
         record(EventType::SubmittedTransaction {
             signature: signature(&sweep),
             message: sweep
@@ -409,14 +401,7 @@ async fn should_expire_only_a_missing_signature_beyond_the_finalized_block_windo
         assert_replay();
         if age == 151 {
             let deposit = sweeps[0].deposit();
-            record(EventType::QueuedSplDeposit {
-                deposit_id: 1,
-                account: deposit.account,
-                mint: deposit.mint,
-                address: deposit.address,
-                balance: deposit.balance,
-                fee: deposit.fee,
-            });
+            record(queued_spl_deposit_event(1, deposit));
             read_state(|state| {
                 assert_eq!(
                     state
@@ -1360,14 +1345,7 @@ fn should_record_dropped_deposits_by_id_and_preserve_new_event_tags() {
     }
     record(EventType::ExpiredTransaction { signature: sig });
     let deposit = sweep.deposit();
-    record(EventType::QueuedSplDeposit {
-        deposit_id: 1,
-        account: deposit.account,
-        mint: deposit.mint,
-        address: deposit.address,
-        balance: deposit.balance,
-        fee: deposit.fee,
-    });
+    record(queued_spl_deposit_event(1, deposit));
     read_state(|state| {
         let deposits = state.spl_deposits();
         assert_eq!(deposits.dropped()[&0].signature, sig);

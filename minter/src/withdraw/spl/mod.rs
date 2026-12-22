@@ -1,6 +1,6 @@
 use super::{BoundWithdrawal, WithdrawalPurpose};
 use crate::{
-    address::{associated_token_address, minter_address, minter_public_key},
+    address::associated_token_address,
     constants::CKSOL_LEDGER_TRANSACTION_FEE,
     deposit::mint::{mint_pending, process_pending_mints_round},
     guard::{GuardError, TimerGuard, withdrawal_guard},
@@ -236,10 +236,7 @@ pub fn validate_destination(
         .map_err(|error| WithdrawSplError::MalformedAddress(error.to_string()))?;
     super::validate_destination(&destination)?;
 
-    let master_key = minter_public_key()
-        .map_err(|error| WithdrawSplError::TemporarilyUnavailable(error.to_string()))?;
-    let treasury = associated_token_address(&minter_address(&master_key), &token.mint);
-    if destination == treasury {
+    if destination == token.treasury_ata {
         return Err(WithdrawSplError::InvalidDestination(format!(
             "{destination} is the ckSOL minter's treasury token account for {}",
             token.mint,
@@ -286,6 +283,7 @@ pub async fn withdraw<R: CanisterRuntime>(
         mint: token.mint,
         ledger_id: token.ledger_id,
         address,
+        destination_ata: associated_token_address(&address, &token.mint),
         amount,
         fee,
         rent_reserve,

@@ -202,6 +202,8 @@ pub enum EventType {
         balance: u64,
         /// Captured fee in token units.
         fee: u64,
+        /// The derived Solana owner of the source token account.
+        owner: Address,
     },
     /// A validated successful SPL sweep and its net token obligation.
     CreditedSplSweep {
@@ -343,7 +345,7 @@ pub struct SplWithdrawalRequestTerms {
     pub mint: Address,
     /// The token ledger used for the amount burn.
     pub ledger_id: Principal,
-    /// The destination wallet, from which its token account is derived.
+    /// The destination wallet.
     pub address: Address,
     /// The token amount to burn, in the mint's smallest units.
     pub amount: u64,
@@ -353,6 +355,8 @@ pub struct SplWithdrawalRequestTerms {
     pub fee: Lamport,
     /// The ckSOL burned with the fee for the rent of the destination token account.
     pub rent_reserve: Lamport,
+    /// The associated token account of the destination wallet for this mint.
+    pub destination_ata: Address,
 }
 
 /// Why a ckSOL refund of an SPL withdrawal is owed.

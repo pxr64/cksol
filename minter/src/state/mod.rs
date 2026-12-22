@@ -643,16 +643,18 @@ impl State {
         queued_at: u64,
     ) {
         debug_assert_eq!(
-            deposit.address,
-            crate::address::associated_token_address(
-                &account_address(
-                    self.minter_public_key.as_ref().expect(
-                        "BUG: an SPL deposit was queued before the minter public key was recorded"
-                    ),
-                    &deposit.account,
+            deposit.owner,
+            account_address(
+                self.minter_public_key.as_ref().expect(
+                    "BUG: an SPL deposit was queued before the minter public key was recorded"
                 ),
-                &deposit.mint,
+                &deposit.account,
             ),
+            "Attempted to queue SPL deposit {deposit_id} with an unexpected owner",
+        );
+        debug_assert_eq!(
+            deposit.address,
+            crate::address::associated_token_address(&deposit.owner, &deposit.mint),
             "Attempted to queue SPL deposit {deposit_id} with an unexpected source ATA",
         );
         self.spl_deposits.queue(deposit_id, deposit, queued_at);
@@ -1538,6 +1540,11 @@ impl State {
             token.ledger_id, request.ledger_id,
             "Attempted to accept an SPL withdrawal with a ledger different from the mint's registered ledger"
         );
+        debug_assert_eq!(
+            request.destination_ata,
+            crate::address::associated_token_address(&request.address, &request.mint),
+            "Unexpected destination ATA for SPL withdrawal"
+        );
         assert!(
             request.amount > request.token_fee,
             "Attempted to accept an SPL withdrawal that transfers no tokens"
@@ -1842,6 +1849,7 @@ impl State {
             &SplWithdrawalTransfer {
                 token,
                 destination: &terms.address,
+                destination_ata: &terms.destination_ata,
                 amount: spl_withdrawal_token_cost(terms),
             },
         )
@@ -2299,6 +2307,10 @@ pub struct CompletedSplCkSolRefund {
 
 /// A withdrawal transaction to create. SOL requests are batched; an SPL request has a
 /// transaction of its own.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Each round holds at most one plan per free nonce account, so we avoid boxing each SPL request"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WithdrawalPlan {
     Sol(Vec<WithdrawalRequest>),

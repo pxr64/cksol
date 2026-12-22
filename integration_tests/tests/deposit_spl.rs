@@ -408,7 +408,7 @@ async fn should_keep_in_flight_deposit_and_mint_it_after_upgrade() {
         .upgrade(UpgradeArgs::default())
         .await
         .expect("upgrade failed");
-    // The init timer fetches the master key again.
+    // The post-upgrade timer should reuse the replayed key without recording another event.
     setup.tick().await;
 
     let events = setup.minter().get_all_events().await;
@@ -629,6 +629,7 @@ async fn should_queue_deposit_for_an_explicit_owner() {
                     deposit_id,
                     account,
                     mint: MINT.into(),
+                    owner: owner.into(),
                     address: source.into(),
                     balance: BALANCE_ABOVE_MINIMUM,
                     fee: DEPOSIT_FEE,

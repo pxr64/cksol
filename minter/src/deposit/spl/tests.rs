@@ -46,19 +46,15 @@ fn registration(mint: Address, ledger_id: u8) -> SplTokenRegistration {
     }
 }
 
-fn setup_without_key() {
+fn setup() {
     reset_state();
     init_state();
+    init_schnorr_master_key();
     upgrade(UpgradeArgs {
         add_spl_tokens: Some(vec![registration(mint(), 99)]),
         ..Default::default()
     });
     reset_events();
-}
-
-fn setup() {
-    setup_without_key();
-    init_schnorr_master_key();
 }
 
 fn runtime(owner: Account, token: Address, balance: u64) -> TestCanisterRuntime {
@@ -105,6 +101,7 @@ async fn should_queue_one_deposit_and_charge_only_one_source_read_plus_consolida
             deposit_id: 0,
             account: owner,
             mint: mint(),
+            owner: source_owner(&owner),
             address: associated_token_address(&source_owner(&owner), &mint()),
             balance: 1_000,
             fee: FEE,
@@ -184,19 +181,6 @@ async fn should_reject_unsafe_owners_without_calls_or_charges() {
         assert!(runtime.msg_cycles_accepted().is_empty());
     }
     EventsAssert::assert_no_events_recorded();
-}
-
-#[tokio::test]
-async fn should_wait_for_the_master_key_without_reading_or_charging() {
-    setup_without_key();
-    let runtime = TestCanisterRuntime::new()
-        .add_msg_cycles_available(GET_ACCOUNT_INFO_CYCLES + CONSOLIDATION);
-    assert!(matches!(
-        deposit_spl(&runtime, account(1), mint().into()).await,
-        Err(DepositSplError::TemporarilyUnavailable(_))
-    ));
-    assert!(runtime.sent_update_calls().is_empty());
-    assert!(runtime.msg_cycles_accepted().is_empty());
 }
 
 #[tokio::test]
@@ -415,6 +399,7 @@ async fn should_return_the_deposit_queued_during_a_stale_read_without_charging_t
                     deposit_id: 0,
                     account: owner,
                     mint: mint(),
+                    owner: source_owner(&owner),
                     address: associated_token_address(&source_owner(&owner), &mint()),
                     balance: 500,
                     fee: FEE,

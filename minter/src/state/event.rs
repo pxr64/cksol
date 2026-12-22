@@ -268,6 +268,9 @@ pub enum EventType {
         /// The fee deducted from the ledger mint, in the mint's smallest units.
         #[n(5)]
         fee: u64,
+        /// The derived Solana owner of the source token account.
+        #[cbor(n(6), with = "cbor::address")]
+        owner: Address,
     },
     /// A finalized SPL sweep was validated and its deposit queued for ledger minting.
     /// The unspent part of its SOL reservation is returned and its token fee is counted.
@@ -494,7 +497,7 @@ pub struct SplWithdrawalRequestTerms {
     pub mint: Address,
     #[cbor(n(2), with = "icrc_cbor::principal")]
     pub ledger_id: Principal,
-    /// The destination wallet; its associated token account is derived later.
+    /// The destination wallet.
     #[cbor(n(3), with = "cbor::address")]
     pub address: Address,
     /// The token amount to burn, in the mint's smallest units.
@@ -509,6 +512,9 @@ pub struct SplWithdrawalRequestTerms {
     /// The ckSOL burned with the fee for the rent of the destination token account.
     #[n(7)]
     pub rent_reserve: Lamport,
+    /// The associated token account of the destination wallet for this mint.
+    #[cbor(n(8), with = "cbor::address")]
+    pub destination_ata: Address,
 }
 
 impl SplWithdrawalRequestTerms {

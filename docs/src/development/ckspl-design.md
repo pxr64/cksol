@@ -60,7 +60,7 @@ The caller then invokes `deposit_spl` with the beneficiary's optional principal 
 
 The minter checks that the token is registered and deposits are not paused. It reads the source ATA and verifies its program, mint, owner, account state and balance. The treasury is not read here. The gross balance must cover the token's net deposit minimum plus its deposit fee.
 
-Acceptance records the source balance and fee in `QueuedSplDeposit` and returns a sequential `DepositSplId`. The `(IC account, mint)` pair stays locked until the deposit is minted, dropped or manually recovered from quarantine. Calling again while the pair is processing returns its existing ID. A quarantined pair returns a `Quarantined` error. Other pairs remain independent.
+Acceptance records the Solana owner, source ATA, balance and fee in `QueuedSplDeposit` and returns a sequential `DepositSplId`. The `(IC account, mint)` pair stays locked until the deposit is minted, dropped or manually recovered from quarantine. Calling again while the pair is processing returns its existing ID. A quarantined pair returns a `Quarantined` error. Other pairs remain independent.
 
 The source RPC cost is charged even when the read fails. The consolidation charge is collected only when a new deposit is queued. Registration, pause and token amount settings are checked again after the read. A deposit queued during that read is returned instead of queueing the same balance twice.
 
@@ -99,7 +99,7 @@ SPL sweeps use recent blockhashes, as in [ckSOL transaction submission](design.m
 
 The sweep timer runs every minute and selects at most five deposits per round. Selection uses a rotating cursor and is limited by available operating SOL. The minter checks funding before signing and again after signing. It then records the signed transaction and reserves its SOL cost before broadcasting it.
 
-The treasury ATA is created before token registration, not by a sweep. Deposit ATAs are left open after sweeping. A submission error does not by itself prove that the transaction failed; the recorded sweep remains under observation.
+Operators create the treasury ATA before token registration. Registration requires a cached minter public key and derives the treasury address once per mint. Replay rebuilds this cache from the same events. Deposit ATAs are left open after sweeping. A submission error does not by itself prove that the transaction failed; the recorded sweep remains under observation.
 
 If the treasury ATA is frozen, sweeps fail in preflight and deposits are dropped when they expire. Operators can use `deposits_paused` to stop new requests for that mint.
 
@@ -142,7 +142,7 @@ The user approves the minter on both ledgers, then calls `withdraw_spl` with the
 
 The minter checks registration, the destination, the SPL halt and the presence of nonce accounts before burning. The amount must exceed `withdrawal_fee_token`, so the recipient gets a positive amount. There is no other configured withdrawal minimum; the token ledger enforces its own burn minimum.
 
-The destination checks reuse [ckSOL's withdrawal validation](design.md#324-submitting-withdrawal-requests). SPL also rejects the selected treasury ATA and off-curve wallet addresses. This excludes PDA wallets such as off-curve multisig vaults. The destination ATA is not read before submission; Solana checks it during execution.
+The destination checks reuse [ckSOL's withdrawal validation](design.md#324-submitting-withdrawal-requests). SPL also rejects the selected treasury ATA and off-curve wallet addresses. This excludes PDA wallets such as off-curve multisig vaults. The minter derives the destination ATA once before the burns and records it in the accepted request. Message construction and replay use that address for both account creation and transfer. Solana checks the account during execution.
 
 The minter burns the ckSOL service fee plus rent reserve first, then burns the token amount. A guard prevents concurrent SOL or SPL withdrawal calls from the same IC account. After both burns succeed, `AcceptedSplWithdrawalRequest` records the terms and both burn indexes.
 
@@ -306,7 +306,7 @@ Existing event tags and payload encodings stay unchanged. The following tags are
 
 | Tag | Event | Payload |
 | --- | --- | --- |
-| 16 | `QueuedSplDeposit` | 0: `deposit_id`; 1: `account`; 2: `mint`; 3: source ATA `address`; 4: `balance`; 5: `fee` |
+| 16 | `QueuedSplDeposit` | 0: `deposit_id`; 1: `account`; 2: `mint`; 3: source ATA `address`; 4: `balance`; 5: `fee`; 6: Solana `owner` |
 | 17 | `CreditedSplSweep` | 0: `signature`; 1: `lamports_spent`; 2: `deposit_id`; 3: `amount_to_mint` |
 | 18 | `QuarantinedSplSweep` | 0: `signature` |
 | 19 | `MintedSweptSplDeposit` | 0: `deposit_id`; 1: `mint_block_index` |
@@ -339,6 +339,7 @@ The accepted request contains 0: `terms`, 1: `cksol_burn_block_index`, and 2: `c
 | 5 | `token_fee` | Token units retained on success |
 | 6 | `fee` | ckSOL service fee in lamports |
 | 7 | `rent_reserve` | ckSOL rent reserve in lamports |
+| 8 | `destination_ata` | Destination associated token account |
 
 `SubmittedTransaction` adds purpose tag 5, `SweepSplDeposit` (0: `deposit_id`, 1: `block_height`), and tag 6, `SplWithdrawal` (0: `cksol_burn_block_index`). The existing success, failure and expiry events dispatch by transaction kind. For an SPL sweep, `FailedTransaction` records an observed failure; `FailedSplSweep` later settles its cost. Each event has a corresponding public `get_events` representation. Refund `kind` uses tag 0 for `FailedTokenBurn`, 1 for `UnusedRent`, and 2 for `FailedTransferRent`.
 

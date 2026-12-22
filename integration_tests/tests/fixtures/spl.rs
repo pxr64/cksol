@@ -115,7 +115,7 @@ pub async fn register_token(setup: &Setup, registration: SplTokenRegistration) {
         })
         .await
         .expect("upgrade should register the token");
-    // The init timer fetches the master key again.
+    // Let the post-upgrade timer run with the key restored by replay.
     setup.tick().await;
 }
 
@@ -380,6 +380,7 @@ pub async fn queue_deposit_for_caller() {
                         subaccount,
                     },
                     mint: MINT.into(),
+                    owner: owner.into(),
                     address: source.into(),
                     balance: BALANCE_ABOVE_MINIMUM,
                     fee: DEPOSIT_FEE,

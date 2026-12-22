@@ -22,6 +22,7 @@ fn mint() -> Address {
 }
 
 fn terms() -> SplWithdrawalRequestTerms {
+    let address = [3; 32].into();
     SplWithdrawalRequestTerms {
         account: Account {
             owner: Principal::from_slice(&[9]),
@@ -29,7 +30,8 @@ fn terms() -> SplWithdrawalRequestTerms {
         },
         mint: mint(),
         ledger_id: Principal::from_slice(&[2, 1]),
-        address: [3; 32].into(),
+        address,
+        destination_ata: associated_token_address(&address, &mint()),
         amount: AMOUNT,
         token_fee: TOKEN_FEE,
         fee: 1_000_000,
@@ -38,11 +40,13 @@ fn terms() -> SplWithdrawalRequestTerms {
 }
 
 fn message() -> Message {
+    let terms = terms();
     let token = SupportedSplToken {
+        treasury_ata: associated_token_address(&minter(), &mint()),
         mint: mint(),
         token_program: spl_token_interface::id().to_bytes().into(),
         decimals: 6,
-        ledger_id: terms().ledger_id,
+        ledger_id: terms.ledger_id,
         symbol: "ckTest".to_string(),
         minimum_deposit_amount: 1,
         deposit_fee: 0,
@@ -55,7 +59,8 @@ fn message() -> Message {
         Hash::new_from_array([7; 32]),
         &SplWithdrawalTransfer {
             token: &token,
-            destination: &terms().address,
+            destination: &terms.address,
+            destination_ata: &terms.destination_ata,
             amount: TRANSFERRED,
         },
     )
@@ -75,7 +80,7 @@ fn treasury_index() -> usize {
 }
 
 fn destination_index() -> usize {
-    index_of(associated_token_address(&terms().address, &mint()))
+    index_of(terms().destination_ata)
 }
 
 /// The metadata of a transaction that spent `rent` on a new destination token account
@@ -281,7 +286,7 @@ fn should_reject_an_unexpected_fee_and_incomplete_balances() {
 fn should_reject_token_balances_that_do_not_show_the_net_transfer() {
     use SplWithdrawalSettlementError::*;
     let treasury = associated_token_address(&minter(), &mint());
-    let destination = associated_token_address(&terms().address, &mint());
+    let destination = terms().destination_ata;
 
     // The full amount moved, not the amount less the token fee.
     let wrong_amount = Outcome {
@@ -326,6 +331,7 @@ fn should_reject_token_balances_that_do_not_show_the_net_transfer() {
 fn should_reject_a_message_without_the_expected_token_accounts() {
     let other_destination = SplWithdrawalRequestTerms {
         address: [4; 32].into(),
+        destination_ata: associated_token_address(&[4; 32].into(), &mint()),
         ..terms()
     };
     assert_eq!(
@@ -335,7 +341,7 @@ fn should_reject_a_message_without_the_expected_token_accounts() {
             &other_destination
         ),
         Err(SplWithdrawalSettlementError::MissingTokenAccount(
-            associated_token_address(&other_destination.address, &mint())
+            other_destination.destination_ata
         ))
     );
 }
@@ -344,7 +350,7 @@ fn should_reject_a_message_without_the_expected_token_accounts() {
 fn should_reject_token_balances_of_another_mint_owner_or_program() {
     use SplWithdrawalSettlementError::*;
     let treasury = associated_token_address(&minter(), &mint());
-    let destination = associated_token_address(&terms().address, &mint());
+    let destination = terms().destination_ata;
     let other = Address::from([8; 32]).to_string();
 
     let mut meta = Outcome::success(0).meta();

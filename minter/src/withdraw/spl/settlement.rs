@@ -87,7 +87,7 @@ pub fn settle_spl_withdrawal(
             .ok_or(MissingTokenAccount(address))
     };
     let treasury = associated_token_address(&keys[0], &terms.mint);
-    let destination = associated_token_address(&terms.address, &terms.mint);
+    let destination = terms.destination_ata;
     let (treasury_index, destination_index) = (index_of(treasury)?, index_of(destination)?);
     let failed = meta.err.is_some();
 

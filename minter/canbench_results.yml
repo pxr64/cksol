@@ -2,21 +2,21 @@ benches:
   post_upgrade_10k_events:
     total:
       calls: 1
-      instructions: 244554653
+      instructions: 245612035
       heap_increase: 0
       stable_memory_increase: 0
     scopes: {}
   post_upgrade_100_spl_deposits:
     total:
       calls: 1
-      instructions: 471830892
+      instructions: 12793077
       heap_increase: 0
       stable_memory_increase: 0
     scopes: {}
   post_upgrade_100_spl_withdrawals:
     total:
       calls: 1
-      instructions: 169983021
+      instructions: 26037695
       heap_increase: 0
       stable_memory_increase: 0
     scopes: {}

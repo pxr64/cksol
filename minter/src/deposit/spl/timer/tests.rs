@@ -4,7 +4,7 @@ use crate::{
     state::{MinterTransaction, QueuedSplDeposit},
     test_fixtures::{
         DEFAULT_BLOCK_HEIGHT, account, assert_spl_deposit_metrics, init_balance_to, init_state,
-        minter_signature, minter_signature_nth, replayed_recorded_log,
+        minter_signature, minter_signature_nth, queued_spl_deposit_event, replayed_recorded_log,
         runtime::TestCanisterRuntime,
         schnorr_master_key,
         signer::{sign_as_minter, sign_for},
@@ -62,21 +62,16 @@ fn setup(operating: u64, main: u64) {
 fn queue(id: u64, mint: u8) -> SplSweep {
     let account = account(id as usize + 1);
     let mint = solana_address::Address::from([mint; 32]);
+    let owner = account_address(&schnorr_master_key(), &account);
     let deposit = QueuedSplDeposit {
         account,
         mint,
-        address: associated_token_address(&account_address(&schnorr_master_key(), &account), &mint),
+        owner,
+        address: associated_token_address(&owner, &mint),
         balance: 1_000 + id,
         fee: 10,
     };
-    record(EventType::QueuedSplDeposit {
-        deposit_id: id,
-        account,
-        mint,
-        address: deposit.address,
-        balance: deposit.balance,
-        fee: deposit.fee,
-    });
+    record(queued_spl_deposit_event(id, &deposit));
     read_state(|s| {
         SplSweep::plan(
             id,

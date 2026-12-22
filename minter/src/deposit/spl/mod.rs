@@ -71,6 +71,7 @@ pub async fn deposit_spl<R: CanisterRuntime>(
             address,
             balance,
             fee: token.deposit_fee,
+            owner,
         },
     ))
 }
@@ -159,6 +160,7 @@ fn queue_deposit<R: CanisterRuntime>(runtime: &R, deposit: QueuedSplDeposit) -> 
                 deposit_id,
                 account: deposit.account,
                 mint: deposit.mint,
+                owner: deposit.owner,
                 address: deposit.address,
                 balance: deposit.balance,
                 fee: deposit.fee,

@@ -898,6 +898,8 @@ type EventType = variant {
         balance : nat64;
         // The fee deducted from the ledger mint, in the mint's smallest units.
         fee : nat64;
+        // The derived Solana owner of the source token account.
+        owner : Address;
     };
     // A finalized SPL sweep was validated and its deposit queued for ledger minting.
     CreditedSplSweep : record {
@@ -1041,7 +1043,7 @@ type SplWithdrawalRequestTerms = record {
     mint : Address;
     // The token ledger used for the amount burn.
     ledger_id : principal;
-    // The destination wallet, from which its token account is derived.
+    // The destination wallet.
     address : Address;
     // The token amount to burn, in the mint's smallest units.
     amount : nat64;
@@ -1051,6 +1053,8 @@ type SplWithdrawalRequestTerms = record {
     fee : Lamport;
     // The ckSOL burned with the fee for the rent of the destination token account.
     rent_reserve : Lamport;
+    // The associated token account of the destination wallet for this mint.
+    destination_ata : Address;
 };
 
 // Why a ckSOL refund of an SPL withdrawal is owed.
