@@ -115,7 +115,7 @@ pub async fn register_token(setup: &Setup, registration: SplTokenRegistration) {
         })
         .await
         .expect("upgrade should register the token");
-    // The init timer fetches the master key again.
+    // Let the post-upgrade timer run with the key restored by replay.
     setup.tick().await;
 }
 
