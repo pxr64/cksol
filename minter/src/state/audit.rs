@@ -190,6 +190,7 @@ fn apply_state_transition(state: &mut State, payload: &EventType, timestamp: u64
             deposit_id,
             account,
             mint,
+            owner,
             address,
             balance,
             fee,
@@ -199,6 +200,7 @@ fn apply_state_transition(state: &mut State, payload: &EventType, timestamp: u64
                 crate::state::QueuedSplDeposit {
                     account: *account,
                     mint: *mint,
+                    owner: *owner,
                     address: *address,
                     balance: *balance,
                     fee: *fee,

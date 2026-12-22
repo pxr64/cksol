@@ -373,6 +373,7 @@ fn record_spl_deposit(index: usize, mint_block_index: u64, amount: u64, signatur
     let deposit = QueuedSplDeposit {
         account,
         mint: SPL_REPLAY_MINT,
+        owner,
         address: associated_token_address(&owner, &SPL_REPLAY_MINT),
         balance: amount + SPL_REPLAY_DEPOSIT_FEE,
         fee: SPL_REPLAY_DEPOSIT_FEE,
@@ -385,6 +386,7 @@ fn record_spl_deposit(index: usize, mint_block_index: u64, amount: u64, signatur
         deposit_id,
         account,
         mint: deposit.mint,
+        owner: deposit.owner,
         address: deposit.address,
         balance: deposit.balance,
         fee: deposit.fee,

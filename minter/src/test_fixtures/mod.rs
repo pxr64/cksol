@@ -4,8 +4,8 @@ use crate::{
     rpc::{BlockHeight, FetchedTransaction},
     sol_transfer::build_batch_withdrawal_message,
     state::{
-        DepositBalance, DepositOrigin, QueuedDeposit, SchnorrPublicKey, State, Sweep, WATCH_WINDOW,
-        WatchedAddress, Watchlist,
+        DepositBalance, DepositOrigin, QueuedDeposit, QueuedSplDeposit, SchnorrPublicKey, State,
+        Sweep, WATCH_WINDOW, WatchedAddress, Watchlist,
         audit::replay_events,
         event::{Event, EventType, VersionedMessage},
         init_once_state, mutate_state,
@@ -15,7 +15,7 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use candid::Principal;
-use cksol_types::DepositSolId;
+use cksol_types::{DepositSolId, DepositSplId};
 use cksol_types_internal::{Ed25519KeyName, InitArgs, SolanaNetwork};
 use ic_cdk_management_canister::SchnorrPublicKeyResult;
 use ic_ed25519::{PocketIcMasterPublicKeyId, PublicKey};
@@ -346,6 +346,18 @@ pub fn queued_deposit(deposit_id: DepositSolId) -> QueuedDeposit {
         account(deposit_id as usize + 1),
         1_000_000 * (deposit_id + 1),
     )
+}
+
+pub fn queued_spl_deposit_event(deposit_id: DepositSplId, deposit: &QueuedSplDeposit) -> EventType {
+    EventType::QueuedSplDeposit {
+        deposit_id,
+        account: deposit.account,
+        mint: deposit.mint,
+        owner: deposit.owner,
+        address: deposit.address,
+        balance: deposit.balance,
+        fee: deposit.fee,
+    }
 }
 
 /// The deposit of the given account whose address holds the sweepable amount on top of the
@@ -1753,19 +1765,23 @@ pub mod arb {
                 arb_account(),
                 arb_address(),
                 arb_address(),
+                arb_address(),
                 any::<u64>(),
                 any::<u64>()
             )
-                .prop_map(|(deposit_id, account, mint, address, balance, fee)| {
-                    EventType::QueuedSplDeposit {
-                        deposit_id,
-                        account,
-                        mint,
-                        address,
-                        balance,
-                        fee,
+                .prop_map(
+                    |(deposit_id, account, mint, address, owner, balance, fee)| {
+                        EventType::QueuedSplDeposit {
+                            deposit_id,
+                            account,
+                            mint,
+                            owner,
+                            address,
+                            balance,
+                            fee,
+                        }
                     }
-                }),
+                ),
             (any::<u64>(), any::<u64>(), any::<u64>()).prop_map(
                 |(refill_id, amount, created_at_time)| EventType::RequestedOperatingRefill {
                     refill_id,

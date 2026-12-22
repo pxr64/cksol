@@ -55,6 +55,7 @@ pub fn plan(id: u64) -> SplSweep {
         QueuedSplDeposit {
             account,
             mint: mint(),
+            owner,
             address: associated_token_address(&owner, &mint()),
             balance: 1_000 + id,
             fee: 10,

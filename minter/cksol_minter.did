@@ -898,6 +898,8 @@ type EventType = variant {
         balance : nat64;
         // The fee deducted from the ledger mint, in the mint's smallest units.
         fee : nat64;
+        // The derived Solana owner of the source token account.
+        owner : Address;
     };
     // A finalized SPL sweep was validated and its deposit queued for ledger minting.
     CreditedSplSweep : record {

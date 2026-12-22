@@ -60,7 +60,7 @@ The caller then invokes `deposit_spl` with the beneficiary's optional principal 
 
 The minter checks that the token is registered and deposits are not paused. It reads the source ATA and verifies its program, mint, owner, account state and balance. The treasury is not read here. The gross balance must cover the token's net deposit minimum plus its deposit fee.
 
-Acceptance records the source balance and fee in `QueuedSplDeposit` and returns a sequential `DepositSplId`. The `(IC account, mint)` pair stays locked until the deposit is minted, dropped or manually recovered from quarantine. Calling again while the pair is processing returns its existing ID. A quarantined pair returns a `Quarantined` error. Other pairs remain independent.
+Acceptance records the Solana owner, source ATA, balance and fee in `QueuedSplDeposit` and returns a sequential `DepositSplId`. The `(IC account, mint)` pair stays locked until the deposit is minted, dropped or manually recovered from quarantine. Calling again while the pair is processing returns its existing ID. A quarantined pair returns a `Quarantined` error. Other pairs remain independent.
 
 The source RPC cost is charged even when the read fails. The consolidation charge is collected only when a new deposit is queued. Registration, pause and token amount settings are checked again after the read. A deposit queued during that read is returned instead of queueing the same balance twice.
 
@@ -306,7 +306,7 @@ Existing event tags and payload encodings stay unchanged. The following tags are
 
 | Tag | Event | Payload |
 | --- | --- | --- |
-| 16 | `QueuedSplDeposit` | 0: `deposit_id`; 1: `account`; 2: `mint`; 3: source ATA `address`; 4: `balance`; 5: `fee` |
+| 16 | `QueuedSplDeposit` | 0: `deposit_id`; 1: `account`; 2: `mint`; 3: source ATA `address`; 4: `balance`; 5: `fee`; 6: Solana `owner` |
 | 17 | `CreditedSplSweep` | 0: `signature`; 1: `lamports_spent`; 2: `deposit_id`; 3: `amount_to_mint` |
 | 18 | `QuarantinedSplSweep` | 0: `signature` |
 | 19 | `MintedSweptSplDeposit` | 0: `deposit_id`; 1: `mint_block_index` |

@@ -202,6 +202,8 @@ pub enum EventType {
         balance: u64,
         /// Captured fee in token units.
         fee: u64,
+        /// The derived Solana owner of the source token account.
+        owner: Address,
     },
     /// A validated successful SPL sweep and its net token obligation.
     CreditedSplSweep {

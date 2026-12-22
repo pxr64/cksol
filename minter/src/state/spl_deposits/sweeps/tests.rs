@@ -10,8 +10,8 @@ use crate::{
     storage::{reset_events, with_event_iter},
     test_fixtures::{
         MINTER_ADDRESS, account, init_args_with_nonce_account, init_balance_to, init_state,
-        minter_public_key_fetched_event, queued_deposit_of, runtime::TestCanisterRuntime,
-        schnorr_master_key, signature, valid_init_args,
+        minter_public_key_fetched_event, queued_deposit_of, queued_spl_deposit_event,
+        runtime::TestCanisterRuntime, schnorr_master_key, signature, valid_init_args,
     },
 };
 use cksol_types_internal::{
@@ -20,13 +20,14 @@ use cksol_types_internal::{
 use solana_signature::Signature;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-fn sweep() -> SplSweep {
+fn sweep_inputs() -> (QueuedSplDeposit, SupportedSplToken) {
     let mint = Address::from([2; 32]);
     let account = account(1);
     let owner = account_address(&schnorr_master_key(), &account);
     let deposit = QueuedSplDeposit {
         account,
         mint,
+        owner,
         address: associated_token_address(&owner, &mint),
         balance: 1_234,
         fee: 34,
@@ -43,7 +44,43 @@ fn sweep() -> SplSweep {
         deposits_paused: false,
         withdrawal_fee_token: 0,
     };
+    (deposit, token)
+}
+
+fn sweep() -> SplSweep {
+    let (deposit, token) = sweep_inputs();
     SplSweep::plan(42, deposit, &token, &schnorr_master_key()).unwrap()
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn should_reject_a_wrong_source_ata_in_debug_builds() {
+    let (mut deposit, token) = sweep_inputs();
+    deposit.address = [7; 32].into();
+    assert!(catch_unwind(|| SplSweep::plan(42, deposit, &token, &schnorr_master_key())).is_err());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn should_reject_a_wrong_owner_even_with_a_matching_ata_in_debug_builds() {
+    let (mut deposit, token) = sweep_inputs();
+    deposit.owner = [7; 32].into();
+    deposit.address = associated_token_address(&deposit.owner, &deposit.mint);
+    assert!(catch_unwind(|| SplSweep::plan(42, deposit, &token, &schnorr_master_key())).is_err());
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn should_build_the_sweep_from_the_recorded_source_and_owner() {
+    let (mut deposit, token) = sweep_inputs();
+    // Distinct values expose any rederivation of either address.
+    deposit.address = [7; 32].into();
+    deposit.owner = [8; 32].into();
+    let sweep = SplSweep::plan(42, deposit.clone(), &token, &schnorr_master_key()).unwrap();
+    let message = sweep.sweep_message(Hash::default());
+    let accounts = &message.instructions[0].accounts;
+    assert_eq!(message.account_keys[accounts[0] as usize], deposit.address);
+    assert_eq!(message.account_keys[accounts[3] as usize], deposit.owner);
 }
 
 #[test]
@@ -54,7 +91,7 @@ fn should_build_one_gross_transfer_with_the_minter_paying_for_two_signatures() {
     assert_eq!(message.recent_blockhash, blockhash);
     assert_eq!(message.header.num_required_signatures, 2);
     assert_eq!(message.account_keys[0], MINTER_ADDRESS);
-    assert_eq!(message.account_keys[1], sweep.owner);
+    assert_eq!(message.account_keys[1], sweep.deposit.owner);
     assert_eq!(
         sweep.signers(),
         [Signer::Minter, Signer::Account(account(1))]
@@ -76,7 +113,7 @@ fn should_build_one_gross_transfer_with_the_minter_paying_for_two_signatures() {
             sweep.deposit.address,
             sweep.deposit.mint,
             associated_token_address(&MINTER_ADDRESS, &sweep.deposit.mint),
-            sweep.owner
+            sweep.deposit.owner
         ]
     );
     assert_eq!(
@@ -90,22 +127,15 @@ fn should_build_one_gross_transfer_with_the_minter_paying_for_two_signatures() {
 
 #[test]
 fn should_recover_only_the_captured_single_deposit_message_and_ordered_signers() {
-    let mut sweep = sweep();
+    let (deposit, mut token) = sweep_inputs();
     // Recovery must use the registered treasury even when rederiving it would differ.
-    sweep.treasury = Address::from([4; 32]);
-    let token = SupportedSplToken {
-        treasury_ata: sweep.treasury,
-        mint: sweep.deposit.mint,
-        token_program: spl_token_interface::id().to_bytes().into(),
-        decimals: 6,
-        ledger_id: candid::Principal::from_slice(&[99, 1]),
-        symbol: "ckTest".into(),
-        // Current acceptance settings do not change captured terms.
-        minimum_deposit_amount: 9_999,
-        deposit_fee: 5_000,
-        deposits_paused: true,
-        withdrawal_fee_token: 0,
-    };
+    token.treasury_ata = Address::from([4; 32]);
+    let sweep = SplSweep::plan(42, deposit, &token, &schnorr_master_key()).unwrap();
+    assert_eq!(sweep.treasury, token.treasury_ata);
+    // Current acceptance settings do not change captured terms.
+    token.minimum_deposit_amount = 9_999;
+    token.deposit_fee = 5_000;
+    token.deposits_paused = true;
     let message = sweep.sweep_message(Hash::default());
     let recover = |message: Message, signers: &[Signer]| {
         SplSweep::recover(
@@ -156,12 +186,6 @@ fn should_recover_only_the_captured_single_deposit_message_and_ordered_signers()
             Err(SplSweepRecoveryError::UnexpectedMessage { .. })
         ));
     }
-    let mut wrong_source = sweep.deposit.clone();
-    wrong_source.address = [7; 32].into();
-    assert_eq!(
-        SplSweep::plan(42, wrong_source, &token, &schnorr_master_key()),
-        Err(SplSweepRecoveryError::SourceMismatch { deposit_id: 42 })
-    );
     let mut wrong_mint = token.clone();
     wrong_mint.mint = Address::from([8; 32]);
     assert_eq!(
@@ -319,14 +343,7 @@ fn submission_log(main_lamports: u64, operating_lamports: u64) -> (SplSweep, Vec
             refill_id: 0,
             burn_block_index: 42,
         },
-        EventType::QueuedSplDeposit {
-            deposit_id: 0,
-            account: sweep.deposit.account,
-            mint: sweep.deposit.mint,
-            address: sweep.deposit.address,
-            balance: sweep.deposit.balance,
-            fee: sweep.deposit.fee,
-        },
+        queued_spl_deposit_event(0, sweep.deposit()),
     ];
     for payload in payloads {
         mutate_state(|state| process_event(state, payload, &runtime));

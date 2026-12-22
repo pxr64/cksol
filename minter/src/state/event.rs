@@ -268,6 +268,9 @@ pub enum EventType {
         /// The fee deducted from the ledger mint, in the mint's smallest units.
         #[n(5)]
         fee: u64,
+        /// The derived Solana owner of the source token account.
+        #[cbor(n(6), with = "cbor::address")]
+        owner: Address,
     },
     /// A finalized SPL sweep was validated and its deposit queued for ledger minting.
     /// The unspent part of its SOL reservation is returned and its token fee is counted.

@@ -417,6 +417,7 @@ pub struct QueuedSplDeposit {
     pub balance: u64,
     /// The fee recorded at acceptance, deducted from the ledger mint in the mint's smallest units.
     pub fee: u64,
+    pub owner: Address,
 }
 
 impl QueuedSplDeposit {

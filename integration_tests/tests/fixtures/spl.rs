@@ -380,6 +380,7 @@ pub async fn queue_deposit_for_caller() {
                         subaccount,
                     },
                     mint: MINT.into(),
+                    owner: owner.into(),
                     address: source.into(),
                     balance: BALANCE_ABOVE_MINIMUM,
                     fee: DEPOSIT_FEE,

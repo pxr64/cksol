@@ -629,6 +629,7 @@ async fn should_queue_deposit_for_an_explicit_owner() {
                     deposit_id,
                     account,
                     mint: MINT.into(),
+                    owner: owner.into(),
                     address: source.into(),
                     balance: BALANCE_ABOVE_MINIMUM,
                     fee: DEPOSIT_FEE,

@@ -679,8 +679,8 @@ mod process_pending_withdrawals_tests {
                 mutate_state, read_state,
             },
             test_fixtures::{
-                DEFAULT_BLOCK_HEIGHT, account, runtime::TestCanisterRuntime, schnorr_master_key,
-                signature,
+                DEFAULT_BLOCK_HEIGHT, account, queued_spl_deposit_event,
+                runtime::TestCanisterRuntime, schnorr_master_key, signature,
             },
         };
         use candid::Principal;
@@ -724,24 +724,16 @@ mod process_pending_withdrawals_tests {
                 burn_block_index: 42,
             });
             let account = account(7);
+            let owner = account_address(&schnorr_master_key(), &account);
             let deposit = QueuedSplDeposit {
                 account,
                 mint,
-                address: associated_token_address(
-                    &account_address(&schnorr_master_key(), &account),
-                    &mint,
-                ),
+                owner,
+                address: associated_token_address(&owner, &mint),
                 balance: 1_000,
                 fee: 10,
             };
-            record(EventType::QueuedSplDeposit {
-                deposit_id: 0,
-                account,
-                mint,
-                address: deposit.address,
-                balance: deposit.balance,
-                fee: deposit.fee,
-            });
+            record(queued_spl_deposit_event(0, &deposit));
             read_state(|state| {
                 SplSweep::plan(
                     0,

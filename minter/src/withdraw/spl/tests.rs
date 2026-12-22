@@ -7,7 +7,8 @@ use crate::{
     test_fixtures::{
         EventsAssert, MINTER_ADDRESS, NONCE_ACCOUNT, account, assert_mint_failure_metrics,
         init_schnorr_master_key, init_state, init_state_with_args, ledger_canister_id,
-        replayed_recorded_log, runtime::TestCanisterRuntime, valid_init_args,
+        queued_spl_deposit_event, replayed_recorded_log, runtime::TestCanisterRuntime,
+        valid_init_args,
     },
 };
 use candid::{Nat, Principal};
@@ -1396,13 +1397,12 @@ mod transactions {
     /// Queues the sweep of an SPL deposit of `tokens` and returns its plan.
     fn queue_sweep(deposit_id: u64, tokens: u64) -> SplSweep {
         let account = account(100 + deposit_id as usize);
+        let owner = account_address(&schnorr_master_key(), &account);
         let deposit = QueuedSplDeposit {
             account,
             mint: mint(),
-            address: associated_token_address(
-                &account_address(&schnorr_master_key(), &account),
-                &mint(),
-            ),
+            owner,
+            address: associated_token_address(&owner, &mint()),
             balance: tokens,
             fee: 10,
         };
@@ -1415,14 +1415,7 @@ mod transactions {
             refill_id: deposit_id,
             burn_block_index: 1_000 + deposit_id,
         });
-        record(EventType::QueuedSplDeposit {
-            deposit_id,
-            account,
-            mint: deposit.mint,
-            address: deposit.address,
-            balance: deposit.balance,
-            fee: deposit.fee,
-        });
+        record(queued_spl_deposit_event(deposit_id, &deposit));
         read_state(|state| {
             SplSweep::plan(
                 deposit_id,
@@ -2418,17 +2411,7 @@ mod settlement {
         let sweep = fixture::plan(0);
         let deposit = sweep.deposit();
         let sweep_signature = fixture::transaction(&sweep).signatures[0];
-        record_at(
-            1,
-            EventType::QueuedSplDeposit {
-                deposit_id: 0,
-                account: deposit.account,
-                mint: deposit.mint,
-                address: deposit.address,
-                balance: deposit.balance,
-                fee: deposit.fee,
-            },
-        );
+        record_at(1, queued_spl_deposit_event(0, deposit));
         record_at(
             1,
             EventType::SubmittedTransaction {
@@ -2984,17 +2967,7 @@ mod settlement {
                 burn_block_index: 8,
             },
         );
-        record_at(
-            1,
-            EventType::QueuedSplDeposit {
-                deposit_id: 1,
-                account: deposit.account,
-                mint: deposit.mint,
-                address: deposit.address,
-                balance: deposit.balance,
-                fee: deposit.fee,
-            },
-        );
+        record_at(1, queued_spl_deposit_event(1, deposit));
         record_at(
             1,
             EventType::SubmittedTransaction {
@@ -3510,17 +3483,7 @@ mod settlement {
                 burn_block_index: 8,
             },
         );
-        record_at(
-            1,
-            EventType::QueuedSplDeposit {
-                deposit_id: 1,
-                account: deposit.account,
-                mint: deposit.mint,
-                address: deposit.address,
-                balance: deposit.balance,
-                fee: deposit.fee,
-            },
-        );
+        record_at(1, queued_spl_deposit_event(1, deposit));
         record_at(
             1,
             EventType::SubmittedTransaction {

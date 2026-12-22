@@ -643,16 +643,18 @@ impl State {
         queued_at: u64,
     ) {
         debug_assert_eq!(
-            deposit.address,
-            crate::address::associated_token_address(
-                &account_address(
-                    self.minter_public_key.as_ref().expect(
-                        "BUG: an SPL deposit was queued before the minter public key was recorded"
-                    ),
-                    &deposit.account,
+            deposit.owner,
+            account_address(
+                self.minter_public_key.as_ref().expect(
+                    "BUG: an SPL deposit was queued before the minter public key was recorded"
                 ),
-                &deposit.mint,
+                &deposit.account,
             ),
+            "Attempted to queue SPL deposit {deposit_id} with an unexpected owner",
+        );
+        debug_assert_eq!(
+            deposit.address,
+            crate::address::associated_token_address(&deposit.owner, &deposit.mint),
             "Attempted to queue SPL deposit {deposit_id} with an unexpected source ATA",
         );
         self.spl_deposits.queue(deposit_id, deposit, queued_at);

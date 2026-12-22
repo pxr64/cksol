@@ -8,8 +8,8 @@ use crate::{
     },
     storage::{reset_events, with_event_iter},
     test_fixtures::{
-        account, minter_public_key_fetched_event, runtime::TestCanisterRuntime, schnorr_master_key,
-        valid_init_args,
+        account, minter_public_key_fetched_event, queued_spl_deposit_event,
+        runtime::TestCanisterRuntime, schnorr_master_key, valid_init_args,
     },
     utils::timed_sized_map::Timestamp,
 };
@@ -23,24 +23,15 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
-fn deposit(owner: Account, mint: Address) -> QueuedSplDeposit {
+fn deposit(account: Account, mint: Address) -> QueuedSplDeposit {
+    let owner = account_address(&schnorr_master_key(), &account);
     QueuedSplDeposit {
-        account: owner,
+        account,
         mint,
-        address: associated_token_address(&account_address(&schnorr_master_key(), &owner), &mint),
+        owner,
+        address: associated_token_address(&owner, &mint),
         balance: 1_000,
         fee: 100,
-    }
-}
-
-fn queued_event(deposit_id: DepositSplId, deposit: &QueuedSplDeposit) -> EventType {
-    EventType::QueuedSplDeposit {
-        deposit_id,
-        account: deposit.account,
-        mint: deposit.mint,
-        address: deposit.address,
-        balance: deposit.balance,
-        fee: deposit.fee,
     }
 }
 
@@ -155,18 +146,19 @@ fn should_keep_zero_fees_and_large_token_amounts_exact() {
 #[test]
 fn should_preserve_the_queued_event_tag_and_field_order() {
     let entry = deposit(account(1), [2; 32].into());
-    let payload = queued_event(42, &entry);
+    let payload = queued_spl_deposit_event(42, &entry);
     let encoded = minicbor::to_vec(&payload).unwrap();
     let mut decoder = minicbor::Decoder::new(&encoded);
     assert_eq!(decoder.array().unwrap(), Some(2));
     assert_eq!(decoder.u32().unwrap(), 16);
-    assert_eq!(decoder.array().unwrap(), Some(6));
+    assert_eq!(decoder.array().unwrap(), Some(7));
     assert_eq!(decoder.u64().unwrap(), 42);
     assert_eq!(decoder.decode::<Account>().unwrap(), entry.account);
     assert_eq!(decoder.bytes().unwrap(), entry.mint.as_ref());
     assert_eq!(decoder.bytes().unwrap(), entry.address.as_ref());
     assert_eq!(decoder.u64().unwrap(), entry.balance);
     assert_eq!(decoder.u64().unwrap(), entry.fee);
+    assert_eq!(decoder.bytes().unwrap(), entry.owner.as_ref());
     assert_eq!(decoder.position(), encoded.len());
     assert_eq!(minicbor::decode::<EventType>(&encoded).unwrap(), payload);
 }
@@ -216,7 +208,7 @@ fn should_replay_captured_terms_without_changing_sol_or_operating_state() {
     );
     let mut without_spl_deposits = state.clone();
     let first = deposit(owner, mint);
-    process_event(&mut state, queued_event(0, &first), &runtime);
+    process_event(&mut state, queued_spl_deposit_event(0, &first), &runtime);
     let update = UpgradeArgs {
         update_spl_tokens: Some(vec![SplTokenUpdate {
             mint: mint.to_string(),
@@ -235,7 +227,7 @@ fn should_replay_captured_terms_without_changing_sol_or_operating_state() {
         fee: 200,
         ..deposit(account(2), mint)
     };
-    process_event(&mut state, queued_event(1, &second), &runtime);
+    process_event(&mut state, queued_spl_deposit_event(1, &second), &runtime);
     let events: Vec<Event> = with_event_iter(|events| {
         events
             .map(|event| {
@@ -301,11 +293,11 @@ fn should_restore_queue_timestamps_from_the_recorded_events() {
         },
         Event {
             timestamp: 42,
-            payload: queued_event(0, &deposit(account(1), [2; 32].into())),
+            payload: queued_spl_deposit_event(0, &deposit(account(1), [2; 32].into())),
         },
         Event {
             timestamp: 80,
-            payload: queued_event(1, &deposit(account(2), [2; 32].into())),
+            payload: queued_spl_deposit_event(1, &deposit(account(2), [2; 32].into())),
         },
     ]);
     assert_eq!(state.spl_deposits().queued_at_by_id[&0], 42);
@@ -334,7 +326,7 @@ fn should_reject_a_queued_event_with_an_unexpected_source_ata_in_debug_builds() 
         },
         Event {
             timestamp: 42,
-            payload: queued_event(0, &invalid),
+            payload: queued_spl_deposit_event(0, &invalid),
         },
     ]);
 }

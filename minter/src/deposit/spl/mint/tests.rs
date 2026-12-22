@@ -16,7 +16,8 @@ use crate::{
     test_fixtures::{
         BLOCK_INDEX, DEFAULT_BLOCK_HEIGHT, EventsAssert, account, assert_mint_failure_metrics,
         assert_spl_deposit_metrics, flow::deposit::DepositFlow, init_balance_to, init_state,
-        replayed_recorded_log, runtime::TestCanisterRuntime, schnorr_master_key, signature,
+        queued_spl_deposit_event, replayed_recorded_log, runtime::TestCanisterRuntime,
+        schnorr_master_key, signature,
     },
 };
 use candid::{Nat, Principal};
@@ -98,23 +99,13 @@ fn setup() {
     );
 }
 
-fn queued_event(deposit_id: u64, deposit: &QueuedSplDeposit) -> EventType {
-    EventType::QueuedSplDeposit {
-        deposit_id,
-        account: deposit.account,
-        mint: deposit.mint,
-        address: deposit.address,
-        balance: deposit.balance,
-        fee: deposit.fee,
-    }
-}
-
 fn deposit_of(owner: usize, mint: Address, balance: u64) -> QueuedSplDeposit {
     let account = account(owner);
     let owner = account_address(&schnorr_master_key(), &account);
     QueuedSplDeposit {
         account,
         mint,
+        owner,
         address: associated_token_address(&owner, &mint),
         balance,
         fee: TOKEN_FEE,
@@ -125,7 +116,7 @@ fn deposit_of(owner: usize, mint: Address, balance: u64) -> QueuedSplDeposit {
 fn credit(owner: usize, mint: Address, credited_at: u64) -> u64 {
     let deposit_id = read_state(|state| state.spl_deposits().next_id());
     let deposit = deposit_of(owner, mint, 1_000 + deposit_id);
-    record_at(100, queued_event(deposit_id, &deposit));
+    record_at(100, queued_spl_deposit_event(deposit_id, &deposit));
     let sweep = read_state(|state| {
         SplSweep::plan(
             deposit_id,
@@ -318,7 +309,10 @@ async fn should_mint_the_net_amount_on_the_token_ledger_and_release_the_pair() {
     assert_replay();
 
     // The released pair accepts a new deposit.
-    record_at(200, queued_event(1, &deposit_of(1, mint_a(), 5_000)));
+    record_at(
+        200,
+        queued_spl_deposit_event(1, &deposit_of(1, mint_a(), 5_000)),
+    );
     read_state(|state| {
         assert_eq!(
             state.spl_deposits().in_flight_id(&account(1), &mint_a()),
@@ -561,7 +555,7 @@ async fn should_quarantine_a_mint_that_cannot_be_retried_safely_and_keep_the_pai
         }
         // The locked pair rejects a new deposit, and the mint is not sent again.
         assert_rejected(
-            queued_event(1, &deposit_of(1, mint_a(), 5_000)),
+            queued_spl_deposit_event(1, &deposit_of(1, mint_a(), 5_000)),
             "already has one in flight",
         );
         let idle = TestCanisterRuntime::new();
@@ -804,7 +798,7 @@ async fn should_report_each_status_and_reject_a_quarantined_pair() {
     // Queued, swept, observed as failed, then dropped at its validated cost.
     let dropped = read_state(|state| state.spl_deposits().next_id());
     let deposit = deposit_of(3, mint_a(), 1_000);
-    record_at(100, queued_event(dropped, &deposit));
+    record_at(100, queued_spl_deposit_event(dropped, &deposit));
     assert_eq!(
         deposit_spl_status(dropped),
         DepositSplStatus::Queued {
@@ -882,7 +876,10 @@ fn should_reject_mint_events_without_a_pending_mint_and_preserve_their_tags() {
     }
 
     // A deposit that is not credited has no pending mint.
-    record_at(100, queued_event(0, &deposit_of(1, mint_a(), 1_000)));
+    record_at(
+        100,
+        queued_spl_deposit_event(0, &deposit_of(1, mint_a(), 1_000)),
+    );
     assert_rejected(minted(0), "has no pending mint");
     assert_rejected(quarantined(0), "has no pending mint");
     reset_state();

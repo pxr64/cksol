@@ -107,7 +107,6 @@ pub struct SplSweep {
     deposit_id: DepositSplId,
     deposit: QueuedSplDeposit,
     minter_address: Address,
-    owner: Address,
     treasury: Address,
     decimals: u8,
 }
@@ -124,15 +123,15 @@ impl SplSweep {
         {
             return Err(SplSweepRecoveryError::MintMismatch);
         }
-        let owner = account_address(master_key, &deposit.account);
-        if associated_token_address(&owner, &deposit.mint) != deposit.address {
-            return Err(SplSweepRecoveryError::SourceMismatch { deposit_id });
-        }
+        debug_assert_eq!(deposit.owner, account_address(master_key, &deposit.account));
+        debug_assert_eq!(
+            deposit.address,
+            associated_token_address(&deposit.owner, &deposit.mint)
+        );
         Ok(Self {
             deposit_id,
             deposit,
             minter_address: minter_address(master_key),
-            owner,
             treasury: token.treasury_ata,
             decimals: token.decimals,
         })
@@ -181,7 +180,7 @@ impl SplSweep {
             &self.deposit.address,
             &self.deposit.mint,
             &self.treasury,
-            &self.owner,
+            &self.deposit.owner,
             self.deposit.balance,
             self.decimals,
         );
@@ -244,7 +243,7 @@ impl SplSweep {
         for (address, owner, expected_change) in [
             (
                 self.deposit.address,
-                self.owner,
+                self.deposit.owner,
                 -i128::from(self.deposit.balance),
             ),
             (
@@ -345,8 +344,6 @@ pub enum SplSweepRecoveryError {
     InvalidSigners,
     #[error("BUG: SPL sweep mint mismatch")]
     MintMismatch,
-    #[error("BUG: SPL sweep source mismatch for deposit {deposit_id}")]
-    SourceMismatch { deposit_id: DepositSplId },
     #[error("the plan builds {planned:?} but the submitted message is {submitted:?}")]
     UnexpectedMessage {
         planned: Box<VersionedMessage>,
