@@ -26,6 +26,7 @@ pub struct SupportedSplToken {
     pub deposit_fee: u64,
     pub deposits_paused: bool,
     pub withdrawal_fee_token: u64,
+    pub treasury_ata: Address,
 }
 
 fn invalid(message: impl Into<String>) -> InvalidStateError {
@@ -47,9 +48,14 @@ fn validate_canister_id(id: Principal) -> Result<(), InvalidStateError> {
 }
 
 impl SupportedSplToken {
-    fn from_registration(args: SplTokenRegistration) -> Result<Self, InvalidStateError> {
+    fn from_registration(
+        args: SplTokenRegistration,
+        minter: &Address,
+    ) -> Result<Self, InvalidStateError> {
+        let mint = parse_address(&args.mint)?;
         Ok(Self {
-            mint: parse_address(&args.mint)?,
+            mint,
+            treasury_ata: crate::address::associated_token_address(minter, &mint),
             token_program: parse_address(&args.token_program)?,
             decimals: args.decimals,
             ledger_id: args.ledger_id,
@@ -187,7 +193,15 @@ impl State {
     ) -> Result<BTreeMap<Address, SupportedSplToken>, InvalidStateError> {
         // Only this copy is mutated. State::upgrade assigns it before validating the complete state.
         let mut tokens = self.supported_spl_tokens.clone();
-        let added_mints = register_tokens(&mut tokens, additions.unwrap_or_default())?;
+        let added_mints = match additions {
+            Some(additions) if !additions.is_empty() => {
+                let key = self.minter_public_key().ok_or_else(|| {
+                    invalid("Fetch the minter public key before registering SPL tokens")
+                })?;
+                register_tokens(&mut tokens, additions, &crate::address::minter_address(key))?
+            }
+            _ => BTreeSet::new(),
+        };
         update_settings(&mut tokens, updates.unwrap_or_default(), &added_mints)?;
 
         Ok(tokens)
@@ -198,10 +212,11 @@ impl State {
 fn register_tokens(
     tokens: &mut BTreeMap<Address, SupportedSplToken>,
     additions: Vec<SplTokenRegistration>,
+    minter: &Address,
 ) -> Result<BTreeSet<Address>, InvalidStateError> {
     let mut added_mints = BTreeSet::new();
     for args in additions {
-        let token = SupportedSplToken::from_registration(args)?;
+        let token = SupportedSplToken::from_registration(args, minter)?;
         if tokens.contains_key(&token.mint) {
             return Err(invalid(format!(
                 "SPL mint {} is already registered",

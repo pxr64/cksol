@@ -108,6 +108,7 @@ pub struct SplSweep {
     deposit: QueuedSplDeposit,
     minter_address: Address,
     owner: Address,
+    treasury: Address,
     decimals: u8,
 }
 
@@ -132,6 +133,7 @@ impl SplSweep {
             deposit,
             minter_address: minter_address(master_key),
             owner,
+            treasury: token.treasury_ata,
             decimals: token.decimals,
         })
     }
@@ -178,16 +180,12 @@ impl SplSweep {
         let transfer = transfer_checked_instruction(
             &self.deposit.address,
             &self.deposit.mint,
-            &self.treasury_address(),
+            &self.treasury,
             &self.owner,
             self.deposit.balance,
             self.decimals,
         );
         Message::new_with_blockhash(&[transfer], Some(&self.minter_address), &blockhash)
-    }
-
-    fn treasury_address(&self) -> Address {
-        associated_token_address(&self.minter_address, &self.deposit.mint)
     }
 
     /// Checks the executed message and balance changes against the sweep plan, for a
@@ -250,7 +248,7 @@ impl SplSweep {
                 -i128::from(self.deposit.balance),
             ),
             (
-                self.treasury_address(),
+                self.treasury,
                 self.minter_address,
                 i128::from(self.deposit.balance),
             ),

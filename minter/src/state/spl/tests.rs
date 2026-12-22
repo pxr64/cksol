@@ -5,8 +5,9 @@ use crate::{
         event::{Event, EventType},
     },
     test_fixtures::{
+        minter_public_key_fetched_event,
         runtime::{TEST_CANISTER_ID, TestCanisterRuntime},
-        valid_init_args,
+        schnorr_master_key, valid_init_args,
     },
 };
 use cksol_types_internal::UpgradeArgs;
@@ -14,7 +15,9 @@ use ic_stable_structures::Storable;
 use std::borrow::Cow;
 
 fn state() -> State {
-    State::try_from(valid_init_args()).unwrap()
+    let mut state = State::try_from(valid_init_args()).unwrap();
+    state.cache_minter_public_key(schnorr_master_key());
+    state
 }
 
 fn registration() -> SplTokenRegistration {
@@ -46,6 +49,26 @@ fn update(token: &SplTokenRegistration) -> SplTokenUpdate {
         deposits_paused: None,
         withdrawal_fee_token: None,
     }
+}
+
+#[test]
+fn registration_requires_the_minter_public_key() {
+    let mut state = State::try_from(valid_init_args()).unwrap();
+    state.upgrade(UpgradeArgs::default()).unwrap();
+    assert!(
+        matches!(state.upgrade(add(registration())), Err(InvalidStateError::InvalidSplToken(message)) if message.contains("minter public key"))
+    );
+    assert!(state.supported_spl_tokens().is_empty());
+
+    let key = schnorr_master_key();
+    let minter = crate::address::minter_address(&key);
+    state.cache_minter_public_key(key);
+    state.upgrade(add(registration())).unwrap();
+    let mint = parse_address(&registration().mint).unwrap();
+    assert_eq!(
+        state.supported_spl_token(&mint).unwrap().treasury_ata,
+        crate::address::associated_token_address(&minter, &mint)
+    );
 }
 
 #[test]
@@ -332,48 +355,62 @@ fn should_reject_conflicting_or_unknown_updates_without_applying_them() {
 }
 
 #[test]
-fn should_replay_registration_and_updates_from_serialized_upgrade_events() {
+fn should_replay_treasuries_and_settings_for_two_mints() {
     let token = registration();
+    let mint = parse_address(&token.mint).unwrap();
+    let other_mint = Address::from([3; 32]);
+    let register = UpgradeArgs {
+        add_spl_tokens: Some(vec![
+            token.clone(),
+            SplTokenRegistration {
+                mint: other_mint.to_string(),
+                ledger_id: Principal::from_slice(&[44, 1]),
+                ..registration()
+            },
+        ]),
+        ..Default::default()
+    };
+    let settings = UpgradeArgs {
+        update_spl_tokens: Some(vec![SplTokenUpdate {
+            deposit_fee: Some(0),
+            deposits_paused: Some(true),
+            ..update(&token)
+        }]),
+        ..Default::default()
+    };
+    let mut live = state();
+    live.upgrade(register.clone()).unwrap();
+    live.upgrade(settings.clone()).unwrap();
+
     let events = [
-        Event {
-            timestamp: 0,
-            payload: EventType::Init(valid_init_args()),
-        },
-        Event {
-            timestamp: 1,
-            payload: EventType::Upgrade(add(token.clone())),
-        },
-        Event {
-            timestamp: 2,
-            payload: EventType::Upgrade(UpgradeArgs {
-                update_spl_tokens: Some(vec![SplTokenUpdate {
-                    deposit_fee: Some(0),
-                    deposits_paused: Some(true),
-                    ..update(&token)
-                }]),
-                ..Default::default()
-            }),
-        },
+        EventType::Init(valid_init_args()),
+        minter_public_key_fetched_event(),
+        EventType::Upgrade(register),
+        EventType::Upgrade(settings),
     ];
-    let decoded = events
-        .iter()
-        .map(|event| Event::from_bytes(Cow::Owned(event.to_bytes().into_owned())));
+    let decoded = events.into_iter().enumerate().map(|(timestamp, payload)| {
+        let event = Event {
+            timestamp: timestamp as u64,
+            payload,
+        };
+        Event::from_bytes(Cow::Owned(event.to_bytes().into_owned()))
+    });
     let replayed = replay_events(decoded);
-    let mut expected = state();
-    expected.upgrade(add(token.clone())).unwrap();
-    expected
-        .upgrade(UpgradeArgs {
-            update_spl_tokens: Some(vec![SplTokenUpdate {
-                deposit_fee: Some(0),
-                deposits_paused: Some(true),
-                ..update(&token)
-            }]),
-            ..Default::default()
-        })
-        .unwrap();
-    assert_eq!(replayed, expected);
-    assert_eq!(replayed.supported_spl_tokens()[0].deposit_fee, 0);
-    assert!(replayed.supported_spl_tokens()[0].deposits_paused);
+    assert_eq!(replayed, live);
+
+    let minter = crate::address::minter_address(&schnorr_master_key());
+    for mint in [mint, other_mint] {
+        assert_eq!(
+            replayed.supported_spl_token(&mint).unwrap().treasury_ata,
+            crate::address::associated_token_address(&minter, &mint)
+        );
+    }
+    let updated = replayed.supported_spl_token(&mint).unwrap();
+    assert_eq!(updated.deposit_fee, 0);
+    assert!(updated.deposits_paused);
+    let unchanged = replayed.supported_spl_token(&other_mint).unwrap();
+    assert_eq!(unchanged.deposit_fee, token.deposit_fee);
+    assert!(!unchanged.deposits_paused);
 }
 
 #[test]
@@ -604,6 +641,7 @@ fn should_replay_withdrawal_settings_from_serialized_upgrade_events() {
         },
     ];
     let events: Vec<_> = std::iter::once(EventType::Init(valid_init_args()))
+        .chain([minter_public_key_fetched_event()])
         .chain(upgrades.iter().cloned().map(EventType::Upgrade))
         .enumerate()
         .map(|(timestamp, payload)| Event {

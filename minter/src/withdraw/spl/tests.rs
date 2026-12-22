@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    address::associated_token_address,
     constants::{CLASSIC_TOKEN_ACCOUNT_RENT_EXEMPTION, LEDGER_DEDUPLICATION_WINDOW},
     state::{CompletedSplCkSolRefund, PendingSplWithdrawalRequest, reset_state},
     storage::{FailedMintReason, MintQueue, reset_events},
@@ -314,18 +315,6 @@ mod validation {
             validate_destination(&token, DESTINATION),
             Ok(DESTINATION.parse().unwrap())
         );
-    }
-
-    #[test]
-    fn should_be_temporarily_unavailable_without_the_minter_public_key() {
-        reset_state();
-        reset_events();
-        init_state();
-        let token = register_token(None);
-        assert!(matches!(
-            validate_destination(&token, DESTINATION),
-            Err(WithdrawSplError::TemporarilyUnavailable(_))
-        ));
     }
 
     #[tokio::test]

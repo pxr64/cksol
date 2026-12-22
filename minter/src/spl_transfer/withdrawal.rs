@@ -25,7 +25,7 @@ pub fn build_spl_withdrawal_message(
     transfer: &SplWithdrawalTransfer<'_>,
 ) -> Result<Message, CreateTransferError> {
     let mint = &transfer.token.mint;
-    let source = associated_token_address(minter_address, mint);
+    let source = transfer.token.treasury_ata;
     let destination = associated_token_address(transfer.destination, mint);
     build_nonce_message(
         minter_address,

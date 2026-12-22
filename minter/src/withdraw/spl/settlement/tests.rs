@@ -39,6 +39,7 @@ fn terms() -> SplWithdrawalRequestTerms {
 
 fn message() -> Message {
     let token = SupportedSplToken {
+        treasury_ata: associated_token_address(&minter(), &mint()),
         mint: mint(),
         token_program: spl_token_interface::id().to_bytes().into(),
         decimals: 6,

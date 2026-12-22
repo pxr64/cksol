@@ -34,6 +34,10 @@ pub fn registration() -> SplTokenRegistration {
 
 pub fn plan(id: u64) -> SplSweep {
     let token = SupportedSplToken {
+        treasury_ata: associated_token_address(
+            &crate::address::minter_address(&devnet_sweep::master_key()),
+            &mint(),
+        ),
         mint: mint(),
         token_program: spl_token_interface::id().to_bytes().into(),
         decimals: 6,

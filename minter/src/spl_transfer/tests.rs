@@ -54,6 +54,8 @@ fn should_build_one_spl_withdrawal_with_idempotent_account_creation_and_one_sign
     let nonce_account = Address::from([5; 32]);
     let destination = Address::from([3; 32]);
     let token = SupportedSplToken {
+        // A distinct address catches builders that rederive the treasury from the mint.
+        treasury_ata: Address::from([4; 32]),
         mint: Address::from([2; 32]),
         token_program: spl_token_interface::id().to_bytes().into(),
         decimals: 6,
@@ -99,7 +101,6 @@ fn should_build_one_spl_withdrawal_with_idempotent_account_creation_and_one_sign
     assert_eq!(accounts(0)[0], nonce_account);
 
     // 2. The destination token account is created unless it exists, paid by the minter.
-    let treasury = associated_token_address(&minter, &token.mint);
     let destination_token_account = associated_token_address(&destination, &token.mint);
     assert_eq!(
         program(1).to_bytes(),
@@ -120,6 +121,11 @@ fn should_build_one_spl_withdrawal_with_idempotent_account_creation_and_one_sign
     assert_eq!(message.instructions[2].data, data);
     assert_eq!(
         accounts(2),
-        [treasury, token.mint, destination_token_account, minter]
+        [
+            token.treasury_ata,
+            token.mint,
+            destination_token_account,
+            minter
+        ]
     );
 }

@@ -32,6 +32,7 @@ fn sweep() -> SplSweep {
         fee: 34,
     };
     let token = SupportedSplToken {
+        treasury_ata: associated_token_address(&minter_address(&schnorr_master_key()), &mint),
         mint,
         token_program: spl_token_interface::id().to_bytes().into(),
         decimals: 6,
@@ -89,8 +90,11 @@ fn should_build_one_gross_transfer_with_the_minter_paying_for_two_signatures() {
 
 #[test]
 fn should_recover_only_the_captured_single_deposit_message_and_ordered_signers() {
-    let sweep = sweep();
+    let mut sweep = sweep();
+    // Recovery must use the registered treasury even when rederiving it would differ.
+    sweep.treasury = Address::from([4; 32]);
     let token = SupportedSplToken {
+        treasury_ata: sweep.treasury,
         mint: sweep.deposit.mint,
         token_program: spl_token_interface::id().to_bytes().into(),
         decimals: 6,

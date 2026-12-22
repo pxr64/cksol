@@ -99,7 +99,7 @@ SPL sweeps use recent blockhashes, as in [ckSOL transaction submission](design.m
 
 The sweep timer runs every minute and selects at most five deposits per round. Selection uses a rotating cursor and is limited by available operating SOL. The minter checks funding before signing and again after signing. It then records the signed transaction and reserves its SOL cost before broadcasting it.
 
-The treasury ATA is created before token registration, not by a sweep. Deposit ATAs are left open after sweeping. A submission error does not by itself prove that the transaction failed; the recorded sweep remains under observation.
+Operators create the treasury ATA before token registration. Registration requires a cached minter public key and derives the treasury address once per mint. Replay rebuilds this cache from the same events. Deposit ATAs are left open after sweeping. A submission error does not by itself prove that the transaction failed; the recorded sweep remains under observation.
 
 If the treasury ATA is frozen, sweeps fail in preflight and deposits are dropped when they expire. Operators can use `deposits_paused` to stop new requests for that mint.
 
