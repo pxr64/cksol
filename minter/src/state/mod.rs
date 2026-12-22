@@ -2307,6 +2307,10 @@ pub struct CompletedSplCkSolRefund {
 
 /// A withdrawal transaction to create. SOL requests are batched; an SPL request has a
 /// transaction of its own.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Each round holds at most one plan per free nonce account, so we avoid boxing each SPL request"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WithdrawalPlan {
     Sol(Vec<WithdrawalRequest>),
