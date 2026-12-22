@@ -81,6 +81,7 @@ fn halted() -> bool {
 }
 
 fn withdrawal_terms(token: &SupportedSplToken) -> SplWithdrawalRequestTerms {
+    let address = DESTINATION.parse().unwrap();
     SplWithdrawalRequestTerms {
         account: Account {
             subaccount: Some([7; 32]),
@@ -88,7 +89,8 @@ fn withdrawal_terms(token: &SupportedSplToken) -> SplWithdrawalRequestTerms {
         },
         mint: token.mint,
         ledger_id: token.ledger_id,
-        address: DESTINATION.parse().unwrap(),
+        address,
+        destination_ata: associated_token_address(&address, &token.mint),
         amount: u64::MAX,
         fee: FEE,
         rent_reserve: RENT_RESERVE,
@@ -206,6 +208,21 @@ fn assert_replay() {
 
 mod validation {
     use super::*;
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "Unexpected destination ATA for SPL withdrawal")]
+    fn should_reject_an_inconsistent_destination_ata_in_debug_builds() {
+        let mut terms = withdrawal_terms(&setup());
+        terms.destination_ata = terms.address;
+        record(EventType::AcceptedSplWithdrawalRequest(
+            SplWithdrawalRequest {
+                terms,
+                cksol_burn_block_index: 42.into(),
+                ckspl_burn_block_index: 7.into(),
+            },
+        ));
+    }
 
     #[test]
     fn should_require_only_an_amount_above_the_token_fee() {
@@ -1218,6 +1235,7 @@ mod withdrawal {
         let first = withdrawal_terms(&token);
         let second = SplWithdrawalRequestTerms {
             mint: [4; 32].into(),
+            destination_ata: associated_token_address(&first.address, &[4; 32].into()),
             ledger_id: Principal::from_slice(&[4, 1]),
             ..first.clone()
         };
@@ -1235,8 +1253,8 @@ mod withdrawal {
         read_state(|state| {
             let pending = state.pending_spl_withdrawal_requests();
             assert_eq!(pending.len(), 2);
-            assert_eq!(pending[&42.into()].request.terms.mint, first.mint);
-            assert_eq!(pending[&43.into()].request.terms.mint, second.mint);
+            assert_eq!(pending[&42.into()].request.terms, first);
+            assert_eq!(pending[&43.into()].request.terms, second);
         });
         assert_replay();
     }
@@ -1310,6 +1328,23 @@ mod event_encoding {
         let mut decoder = minicbor::Decoder::new(&encoded);
         assert_eq!(decoder.array().unwrap(), Some(2));
         decoder.u32().unwrap()
+    }
+
+    #[test]
+    fn should_append_the_destination_ata_to_the_recorded_terms() {
+        let terms = withdrawal_terms(&setup());
+        let encoded = minicbor::to_vec(&terms).unwrap();
+        let mut decoder = minicbor::Decoder::new(&encoded);
+        assert_eq!(decoder.array().unwrap(), Some(9));
+        for _ in 0..8 {
+            decoder.skip().unwrap();
+        }
+        assert_eq!(decoder.bytes().unwrap(), terms.destination_ata.as_ref());
+        assert_eq!(decoder.position(), encoded.len());
+        assert_eq!(
+            minicbor::decode::<SplWithdrawalRequestTerms>(&encoded).unwrap(),
+            terms
+        );
     }
 
     #[test]
@@ -1477,6 +1512,25 @@ mod transactions {
         request
     }
 
+    fn withdrawal_message(
+        token: &SupportedSplToken,
+        terms: &SplWithdrawalRequestTerms,
+        amount: u64,
+    ) -> solana_message::Message {
+        build_spl_withdrawal_message(
+            &MINTER_ADDRESS,
+            &NONCE_ACCOUNT,
+            durable_nonce(1),
+            &SplWithdrawalTransfer {
+                token,
+                destination: &terms.address,
+                destination_ata: &terms.destination_ata,
+                amount,
+            },
+        )
+        .unwrap()
+    }
+
     fn queue_sol_withdrawal(id: u64, amount_to_transfer: Lamport) {
         record(EventType::AcceptedWithdrawalRequest(WithdrawalRequest {
             account: account(1),
@@ -1529,17 +1583,7 @@ mod transactions {
 
         process_pending_withdrawals(runtime.clone()).await;
 
-        let expected_message = build_spl_withdrawal_message(
-            &MINTER_ADDRESS,
-            &NONCE_ACCOUNT,
-            durable_nonce(1),
-            &SplWithdrawalTransfer {
-                token: &token,
-                destination: &request.terms.address,
-                amount: 1_000,
-            },
-        )
-        .unwrap();
+        let expected_message = withdrawal_message(&token, &request.terms, 1_000);
         let events_after = EventsAssert::from_recorded();
         assert_eq!(events_after.len(), events_before.len() + 2);
         events_after
@@ -1615,17 +1659,7 @@ mod transactions {
 
         process_pending_withdrawals(runtime).await;
 
-        let expected_message = build_spl_withdrawal_message(
-            &MINTER_ADDRESS,
-            &NONCE_ACCOUNT,
-            durable_nonce(1),
-            &SplWithdrawalTransfer {
-                token: &token,
-                destination: &request.terms.address,
-                amount: 975,
-            },
-        )
-        .unwrap();
+        let expected_message = withdrawal_message(&token, &request.terms, 975);
         read_state(|state| {
             assert!(matches!(
                 state.submitted_transactions().get(&minter_signature()),
@@ -1831,17 +1865,7 @@ mod transactions {
             nonce_account: NONCE_ACCOUNT,
             nonce_value: durable_nonce(1),
         });
-        let message = build_spl_withdrawal_message(
-            &MINTER_ADDRESS,
-            &NONCE_ACCOUNT,
-            durable_nonce(1),
-            &SplWithdrawalTransfer {
-                token: &token,
-                destination: &request.terms.address,
-                amount: 1_000,
-            },
-        )
-        .unwrap();
+        let message = withdrawal_message(&token, &request.terms, 1_000);
         record(EventType::SubmittedTransaction {
             signature: signature(1),
             message: message.into(),
@@ -1865,17 +1889,7 @@ mod transactions {
             nonce_account: NONCE_ACCOUNT,
             nonce_value: durable_nonce(1),
         });
-        let message = build_spl_withdrawal_message(
-            &MINTER_ADDRESS,
-            &NONCE_ACCOUNT,
-            durable_nonce(1),
-            &SplWithdrawalTransfer {
-                token: &token,
-                destination: &request.terms.address,
-                amount: 1_000,
-            },
-        )
-        .unwrap();
+        let message = withdrawal_message(&token, &request.terms, 1_000);
         record(EventType::SubmittedTransaction {
             signature: signature(1),
             message: message.into(),
@@ -1899,17 +1913,7 @@ mod transactions {
             nonce_account: NONCE_ACCOUNT,
             nonce_value: durable_nonce(1),
         });
-        let other_amount = build_spl_withdrawal_message(
-            &MINTER_ADDRESS,
-            &NONCE_ACCOUNT,
-            durable_nonce(1),
-            &SplWithdrawalTransfer {
-                token: &token,
-                destination: &request.terms.address,
-                amount: 1_001,
-            },
-        )
-        .unwrap();
+        let other_amount = withdrawal_message(&token, &request.terms, 1_001);
         record(EventType::SubmittedTransaction {
             signature: signature(1),
             message: other_amount.into(),
@@ -2353,11 +2357,13 @@ mod settlement {
     }
 
     fn terms() -> SplWithdrawalRequestTerms {
+        let address = DESTINATION.parse().unwrap();
         SplWithdrawalRequestTerms {
             account: account_of_request(),
             mint: mint(),
             ledger_id: fixture::registration().ledger_id,
-            address: DESTINATION.parse().unwrap(),
+            address,
+            destination_ata: associated_token_address(&address, &mint()),
             amount: AMOUNT,
             token_fee: TOKEN_FEE,
             fee: FEE,
@@ -2532,7 +2538,8 @@ mod settlement {
                 .unwrap()
         };
         let treasury = index(associated_token_address(&minter, &mint()));
-        let destination = index(associated_token_address(&terms().address, &mint()));
+        let terms = terms();
+        let destination = index(terms.destination_ata);
         let failed = rent.is_none();
         let rent = rent.unwrap_or(0);
         let mut pre = vec![1_000_000_u64; message.account_keys.len()];
@@ -2549,7 +2556,7 @@ mod settlement {
             let owner = if index == treasury {
                 minter
             } else {
-                terms().address
+                terms.address
             };
             serde_json::json!({
                 "accountIndex": index, "mint": mint().to_string(),

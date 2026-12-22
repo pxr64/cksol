@@ -1,5 +1,6 @@
 use super::{BoundWithdrawal, WithdrawalPurpose};
 use crate::{
+    address::associated_token_address,
     constants::CKSOL_LEDGER_TRANSACTION_FEE,
     deposit::mint::{mint_pending, process_pending_mints_round},
     guard::{GuardError, TimerGuard, withdrawal_guard},
@@ -282,6 +283,7 @@ pub async fn withdraw<R: CanisterRuntime>(
         mint: token.mint,
         ledger_id: token.ledger_id,
         address,
+        destination_ata: associated_token_address(&address, &token.mint),
         amount,
         fee,
         rent_reserve,

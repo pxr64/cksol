@@ -142,7 +142,7 @@ The user approves the minter on both ledgers, then calls `withdraw_spl` with the
 
 The minter checks registration, the destination, the SPL halt and the presence of nonce accounts before burning. The amount must exceed `withdrawal_fee_token`, so the recipient gets a positive amount. There is no other configured withdrawal minimum; the token ledger enforces its own burn minimum.
 
-The destination checks reuse [ckSOL's withdrawal validation](design.md#324-submitting-withdrawal-requests). SPL also rejects the selected treasury ATA and off-curve wallet addresses. This excludes PDA wallets such as off-curve multisig vaults. The destination ATA is not read before submission; Solana checks it during execution.
+The destination checks reuse [ckSOL's withdrawal validation](design.md#324-submitting-withdrawal-requests). SPL also rejects the selected treasury ATA and off-curve wallet addresses. This excludes PDA wallets such as off-curve multisig vaults. The minter derives the destination ATA once before the burns and records it in the accepted request. Message construction and replay use that address for both account creation and transfer. Solana checks the account during execution.
 
 The minter burns the ckSOL service fee plus rent reserve first, then burns the token amount. A guard prevents concurrent SOL or SPL withdrawal calls from the same IC account. After both burns succeed, `AcceptedSplWithdrawalRequest` records the terms and both burn indexes.
 
@@ -339,6 +339,7 @@ The accepted request contains 0: `terms`, 1: `cksol_burn_block_index`, and 2: `c
 | 5 | `token_fee` | Token units retained on success |
 | 6 | `fee` | ckSOL service fee in lamports |
 | 7 | `rent_reserve` | ckSOL rent reserve in lamports |
+| 8 | `destination_ata` | Destination associated token account |
 
 `SubmittedTransaction` adds purpose tag 5, `SweepSplDeposit` (0: `deposit_id`, 1: `block_height`), and tag 6, `SplWithdrawal` (0: `cksol_burn_block_index`). The existing success, failure and expiry events dispatch by transaction kind. For an SPL sweep, `FailedTransaction` records an observed failure; `FailedSplSweep` later settles its cost. Each event has a corresponding public `get_events` representation. Refund `kind` uses tag 0 for `FailedTokenBurn`, 1 for `UnusedRent`, and 2 for `FailedTransferRent`.
 

@@ -1,6 +1,5 @@
 use super::{create_associated_token_account_instruction, transfer_checked_instruction};
 use crate::{
-    address::associated_token_address,
     sol_transfer::{CreateTransferError, build_nonce_message},
     state::SupportedSplToken,
 };
@@ -12,6 +11,7 @@ use solana_message::Message;
 pub struct SplWithdrawalTransfer<'a> {
     pub token: &'a SupportedSplToken,
     pub destination: &'a Address,
+    pub destination_ata: &'a Address,
     pub amount: u64,
 }
 
@@ -25,18 +25,21 @@ pub fn build_spl_withdrawal_message(
     transfer: &SplWithdrawalTransfer<'_>,
 ) -> Result<Message, CreateTransferError> {
     let mint = &transfer.token.mint;
-    let source = transfer.token.treasury_ata;
-    let destination = associated_token_address(transfer.destination, mint);
     build_nonce_message(
         minter_address,
         nonce_account,
         nonce_value,
         [
-            create_associated_token_account_instruction(minter_address, transfer.destination, mint),
-            transfer_checked_instruction(
-                &source,
+            create_associated_token_account_instruction(
+                minter_address,
+                transfer.destination,
                 mint,
-                &destination,
+                transfer.destination_ata,
+            ),
+            transfer_checked_instruction(
+                &transfer.token.treasury_ata,
+                mint,
+                transfer.destination_ata,
                 minter_address,
                 transfer.amount,
                 transfer.token.decimals,

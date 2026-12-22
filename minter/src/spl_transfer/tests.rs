@@ -42,17 +42,34 @@ fn should_encode_the_classic_transfer_and_account_permissions() {
 }
 
 #[test]
+fn should_match_the_spl_idempotent_creation_instruction() {
+    let payer = Address::from([1; 32]);
+    let owner = Address::from([2; 32]);
+    let mint = Address::from([3; 32]);
+    let ata = crate::address::associated_token_address(&owner, &mint);
+    let expected = spl_associated_token_account_interface::instruction::create_associated_token_account_idempotent(
+        &payer.to_bytes().into(),
+        &owner.to_bytes().into(),
+        &mint.to_bytes().into(),
+        &spl_token_interface::id(),
+    );
+    assert_eq!(
+        create_associated_token_account_instruction(&payer, &owner, &mint, &ata),
+        expected
+    );
+}
+
+#[test]
 fn should_build_one_spl_withdrawal_with_idempotent_account_creation_and_one_signature() {
-    use crate::{
-        address::associated_token_address, spl_transfer::withdrawal::SplWithdrawalTransfer,
-        state::SupportedSplToken,
-    };
+    use crate::{spl_transfer::withdrawal::SplWithdrawalTransfer, state::SupportedSplToken};
     use candid::Principal;
     use solana_hash::Hash;
 
     let minter = Address::from([1; 32]);
     let nonce_account = Address::from([5; 32]);
     let destination = Address::from([3; 32]);
+    // Distinct from the derived ATA so both instructions must use the recorded address.
+    let destination_token_account = Address::from([6; 32]);
     let token = SupportedSplToken {
         // A distinct address catches builders that rederive the treasury from the mint.
         treasury_ata: Address::from([4; 32]),
@@ -75,6 +92,7 @@ fn should_build_one_spl_withdrawal_with_idempotent_account_creation_and_one_sign
         &SplWithdrawalTransfer {
             token: &token,
             destination: &destination,
+            destination_ata: &destination_token_account,
             amount: 123_456,
         },
     )
@@ -101,7 +119,6 @@ fn should_build_one_spl_withdrawal_with_idempotent_account_creation_and_one_sign
     assert_eq!(accounts(0)[0], nonce_account);
 
     // 2. The destination token account is created unless it exists, paid by the minter.
-    let destination_token_account = associated_token_address(&destination, &token.mint);
     assert_eq!(
         program(1).to_bytes(),
         spl_associated_token_account_interface::program::id().to_bytes()

@@ -5,7 +5,7 @@ use crate::{
 };
 use solana_address::Address;
 use solana_hash::Hash;
-use solana_instruction::Instruction;
+use solana_instruction::{AccountMeta, Instruction};
 use solana_transaction::Transaction;
 
 #[cfg(test)]
@@ -19,13 +19,21 @@ pub fn create_associated_token_account_instruction(
     payer: &Address,
     owner: &Address,
     mint: &Address,
+    destination_ata: &Address,
 ) -> Instruction {
-    spl_associated_token_account_interface::instruction::create_associated_token_account_idempotent(
-        &payer.to_bytes().into(),
-        &owner.to_bytes().into(),
-        &mint.to_bytes().into(),
-        &spl_token_interface::id(),
-    )
+    // The SPL helper derives the ATA again. Use the address captured at acceptance.
+    Instruction {
+        program_id: spl_associated_token_account_interface::program::id(),
+        accounts: vec![
+            AccountMeta::new(*payer, true),
+            AccountMeta::new(*destination_ata, false),
+            AccountMeta::new_readonly(*owner, false),
+            AccountMeta::new_readonly(*mint, false),
+            AccountMeta::new_readonly(solana_sdk_ids::system_program::ID, false),
+            AccountMeta::new_readonly(spl_token_interface::id(), false),
+        ],
+        data: vec![1], // CreateIdempotent
+    }
 }
 
 /// Builds one classic SPL Token `TransferChecked`, signed by the source owner.

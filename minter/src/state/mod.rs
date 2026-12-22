@@ -1540,6 +1540,11 @@ impl State {
             token.ledger_id, request.ledger_id,
             "Attempted to accept an SPL withdrawal with a ledger different from the mint's registered ledger"
         );
+        debug_assert_eq!(
+            request.destination_ata,
+            crate::address::associated_token_address(&request.address, &request.mint),
+            "Unexpected destination ATA for SPL withdrawal"
+        );
         assert!(
             request.amount > request.token_fee,
             "Attempted to accept an SPL withdrawal that transfers no tokens"
@@ -1844,6 +1849,7 @@ impl State {
             &SplWithdrawalTransfer {
                 token,
                 destination: &terms.address,
+                destination_ata: &terms.destination_ata,
                 amount: spl_withdrawal_token_cost(terms),
             },
         )
