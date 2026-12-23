@@ -745,12 +745,16 @@ type WatchedDepositAddress = record {
     last_scanned_at: opt nat64;
 };
 
-// A minter event payload.
+// Why the minter quarantined an operating refill.
 //
 // *WARNING*: This type is used exclusively by the debug `get_events` endpoint.
 // Backwards-compatibility is not guaranteed.
 type OperatingRefillQuarantineReason = variant { Rejected; TooOld; DeduplicationExpired; RejectedAfterRetry };
 
+// A minter event payload.
+//
+// *WARNING*: This type is used exclusively by the debug `get_events` endpoint.
+// Backwards-compatibility is not guaranteed.
 type EventType = variant {
     // The minter initialization event.
     // Must be the first event in the log.
