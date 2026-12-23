@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+You cannot roll back the upgrade after the minter records an SPL event or an operating refill event. The previous version cannot read these events. To fix a problem, upgrade to a corrected version.
+
 ### Added
 
 - Deposit registered classic SPL tokens to mint ckSPL, and burn ckSPL to withdraw the original tokens. Use the SPL status endpoints to track deposits and withdrawals.
@@ -18,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `failed_credit_attempts` and `failed_mint_attempts` now include a `queue` label. Update existing alerts to select the relevant queue or aggregate across queues.
+
+### Fixed
+
+- If a SOL deposit fails and can be retried, the minter continues with the next deposit in the queue.
+- The minter ignores malformed replies to transaction status checks. It checks pending transactions in turn.
+- The minter checks the SOL balance again before it records a withdrawal batch.
 
 ## [0.2.0] - 2026-11-13
 
